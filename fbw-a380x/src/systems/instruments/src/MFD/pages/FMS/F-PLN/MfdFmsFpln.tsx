@@ -254,7 +254,9 @@ export class MfdFmsFpln extends FmsFlightPlanPage<MfdFmsFplnProps> {
     }
 
     // If we ended beyond flightplan end due to TMPY deletion, scroll back to last element of the flightplan
-    const lastAllowableIndex = this.lineData.length;
+    // The display list may still be empty or belong to the previous plan. Keep the bounds consistent
+    // so the scroll subscription cannot alternate between them before update() rebuilds the list.
+    const lastAllowableIndex = Math.max(this.loadedFlightPlan.activeLegIndex - 1, this.lineData.length);
     if (this.displayFplnFromLineIndex.get() > lastAllowableIndex) {
       this.displayFplnFromLineIndex.set(lastAllowableIndex);
       return;
