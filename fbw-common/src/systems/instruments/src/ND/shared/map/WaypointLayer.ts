@@ -1,5 +1,5 @@
 // @ts-strict-ignore
-// Copyright (c) 2021-2023 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
@@ -25,6 +25,10 @@ export class WaypointLayer implements MapLayer<NdSymbol> {
 
   private readonly options: MapOptions;
 
+  private readonly positions: [number, number][] = [];
+  private projectedSymbols?: NdSymbol[];
+  private projectionVersion = -1;
+
   constructor(
     private readonly canvasMap: CanvasMap,
     options?: Partial<MapOptions>,
@@ -35,14 +39,27 @@ export class WaypointLayer implements MapLayer<NdSymbol> {
     };
   }
 
+  private updatePositions(mapParameters: MapParameters): void {
+    if (this.projectedSymbols === this.data && this.projectionVersion === mapParameters.version) {
+      return;
+    }
+    for (let i = 0; i < this.data.length; i++) {
+      this.positions[i] = mapParameters.coordinatesToXYy(this.data[i].location, this.positions[i]);
+    }
+    this.projectedSymbols = this.data;
+    this.projectionVersion = mapParameters.version;
+  }
+
   paintShadowLayer(
     context: CanvasRenderingContext2D,
     mapWidth: number,
     mapHeight: number,
     mapParameters: MapParameters,
   ) {
-    for (const symbol of this.data) {
-      const [x, y] = mapParameters.coordinatesToXYy(symbol.location);
+    this.updatePositions(mapParameters);
+    for (let i = 0; i < this.data.length; i++) {
+      const symbol = this.data[i];
+      const [x, y] = this.positions[i];
       const rx = x + mapWidth / 2;
       const ry = y + mapHeight / 2;
 
@@ -69,8 +86,10 @@ export class WaypointLayer implements MapLayer<NdSymbol> {
     mapHeight: number,
     mapParameters: MapParameters,
   ) {
-    for (const symbol of this.data) {
-      const [x, y] = mapParameters.coordinatesToXYy(symbol.location);
+    this.updatePositions(mapParameters);
+    for (let i = 0; i < this.data.length; i++) {
+      const symbol = this.data[i];
+      const [x, y] = this.positions[i];
       const rx = x + mapWidth / 2;
       const ry = y + mapHeight / 2;
 

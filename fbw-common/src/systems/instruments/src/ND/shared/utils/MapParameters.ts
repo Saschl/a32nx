@@ -40,7 +40,7 @@ export class MapParameters {
     this.nmRadius = nmRadius;
   }
 
-  coordinatesToXYy(coordinates: Coordinates): [number, number] {
+  coordinatesToXYy(coordinates: Coordinates, out: [number, number] = [0, 0]): [number, number] {
     const bearing =
       Avionics.Utils.computeGreatCircleHeading(this.centerCoordinates, coordinates) - this.mapUpTrueDeg - 90;
     const distance = Avionics.Utils.computeGreatCircleDistance(this.centerCoordinates, coordinates);
@@ -48,7 +48,9 @@ export class MapParameters {
     const xNm = distance * Math.cos((bearing * Math.PI) / 180);
     const yNm = distance * Math.sin((bearing * Math.PI) / 180);
 
-    return [xNm * this.nmToPx, yNm * this.nmToPx + this.centerYBias];
+    out[0] = xNm * this.nmToPx;
+    out[1] = yNm * this.nmToPx + this.centerYBias;
+    return out;
   }
 
   /**

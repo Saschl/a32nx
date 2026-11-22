@@ -1,4 +1,4 @@
-// Copyright (c) 2021-2023 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
@@ -47,7 +47,7 @@ export class RoseModeUnderlay<T extends number> extends DisplayComponent<RoseMod
 
   private readonly headingRingTransform = this.props.heading.map((heading) => {
     if (heading.isNormalOperation()) {
-      return `rotate(${MathUtils.diffAngle(heading.value, 0)} 384 384)`;
+      return `rotate(${MathUtils.round(MathUtils.diffAngle(heading.value, 0), 0.01)} 384 384)`;
     }
 
     return 'rotate(0 384 384)';

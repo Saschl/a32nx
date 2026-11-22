@@ -1,5 +1,5 @@
 // @ts-strict-ignore
-// Copyright (c) 2021-2024 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
@@ -49,6 +49,11 @@ export class PseudoWaypointLayer implements MapLayer<NdSymbol> {
     this.headingWord.setConsumer(sub.on('heading'));
 
     this.trackWord.setConsumer(sub.on('track'));
+  }
+
+  /** Resume dead reckoning from the current pseudo-waypoint distances after the map was hidden. */
+  public resetDrawTime(): void {
+    this.lastUpdateTime = Date.now();
   }
 
   paintShadowLayer(

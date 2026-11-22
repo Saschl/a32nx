@@ -1,4 +1,4 @@
-// Copyright (c) 2021-2023 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
@@ -149,7 +149,7 @@ class VorNeedle extends DisplayComponent<SingleNeedleProps> {
   // eslint-disable-next-line arrow-body-style
   private readonly rotationSub = MappedSubject.create(
     ([relativeBearing, trackCorrection, ndMode]) => {
-      return `rotate(${relativeBearing + trackCorrection} 384 ${ndMode === EfisNdMode.ARC ? 620 : 384})`;
+      return `rotate(${(relativeBearing + trackCorrection).toFixed(2)} 384 ${ndMode === EfisNdMode.ARC ? 620 : 384})`;
     },
     this.filteredRelativeBearing,
     this.props.trackCorrection,
@@ -274,7 +274,7 @@ class AdfNeedle extends DisplayComponent<SingleNeedleProps> {
   // eslint-disable-next-line arrow-body-style
   private readonly rotationSub = MappedSubject.create(
     ([relativeBearing, ndMode]) => {
-      return `rotate(${relativeBearing} 384 ${ndMode === EfisNdMode.ARC ? 620 : 384})`;
+      return `rotate(${relativeBearing.toFixed(2)} 384 ${ndMode === EfisNdMode.ARC ? 620 : 384})`;
     },
     this.relativeBearing,
     this.props.mode,

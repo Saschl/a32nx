@@ -65,6 +65,57 @@ const DEFAULT_CLIP = new Path2D(
   'M0,312 a492,492 0 0 1 768,0 L768,562 L648,562 L591,625 L591,768 L174,768 L174,683 L122,625 L0,625 L0,312',
 );
 
+const TCAS_ARC_MASK: [number, number][] = [
+  [-384, -83],
+  [-384, 227],
+  [-264, 227],
+  [-210, 286],
+  [-210, 370],
+  [210, 370],
+  [210, 227],
+  [267, 166],
+  [384, 166],
+  [384, -83],
+  [340, -128],
+  [300, -163],
+  [240, -204.5],
+  [180, -233],
+  [100, -255],
+  [0, -265],
+  [-100, -255],
+  [-180, -233],
+  [-240, -204.5],
+  [-300, -163],
+  [-340, -128],
+  [-384, -83],
+];
+
+const TCAS_ROSE_MASK: [number, number][] = [
+  [-340, -227],
+  [-103, -227],
+  [-50, -244],
+  [0, -250],
+  [50, -244],
+  [103, -227],
+  [340, -227],
+  [340, 180],
+  [267, 180],
+  [210, 241],
+  [210, 383],
+  [-210, 383],
+  [-210, 300],
+  [-264, 241],
+  [-340, 241],
+  [-340, -227],
+];
+
+const TCAS_MASKS: Partial<Record<EfisNdMode, [number, number][]>> = {
+  [EfisNdMode.ARC]: TCAS_ARC_MASK,
+  [EfisNdMode.ROSE_NAV]: TCAS_ROSE_MASK,
+  [EfisNdMode.ROSE_ILS]: TCAS_ROSE_MASK,
+  [EfisNdMode.ROSE_VOR]: TCAS_ROSE_MASK,
+};
+
 const DASHES = [15, 12];
 const NO_DASHES = [];
 const NO_VECTORS: readonly PathVector[] = [];
@@ -77,7 +128,7 @@ export interface CanvasMapProps {
 }
 
 export class CanvasMap extends DisplayComponent<CanvasMapProps> {
-  private readonly vectorSubscriptions: Subscription[] = [];
+  private readonly subscriptions: Subscription[] = [];
 
   private readonly canvasRef = FSComponent.createRef<HTMLCanvasElement>();
 
@@ -135,7 +186,20 @@ export class CanvasMap extends DisplayComponent<CanvasMapProps> {
 
   private readonly trafficLayer = new TrafficLayer(this);
 
-  private lastFrameTimestamp: number = 0;
+  private readonly projectedPoint: [number, number] = [0, 0];
+  private readonly trafficCoordinates: Coordinates = { lat: 0, long: 0 };
+
+  private readonly mapTransform = MappedSubject.create(
+    ([x, y]) => `translate(${x - 384}px, ${y - 384}px)`,
+    this.props.x,
+    this.props.y,
+  );
+
+  private readonly shouldPaint = MappedSubject.create(
+    ([visible, recomputing]) => visible && !recomputing,
+    this.mapVisible,
+    this.mapRecomputing,
+  );
 
   onAfterRender(node: VNode) {
     super.onAfterRender(node);
@@ -187,23 +251,13 @@ export class CanvasMap extends DisplayComponent<CanvasMapProps> {
       this.handleRecomputeMapParameters();
     });
 
-    MappedSubject.create(
-      ([mapVisible, recomputing]) => {
-        const visible = mapVisible && !recomputing;
-
-        this.canvasRef.instance.style.visibility = visible ? 'visible' : 'hidden';
-      },
-      this.mapVisible,
-      this.mapRecomputing,
-    );
-
     sub.on('symbols').handle((data: NdSymbol[]) => {
       this.handleNewSymbols(data);
     });
 
     for (const topic of Object.keys(EFIS_VECTORS_GROUPS) as (keyof EfisVectorsEvents)[]) {
       const group = EFIS_VECTORS_GROUPS[topic];
-      this.vectorSubscriptions.push(
+      this.subscriptions.push(
         sub.on(topic).handle((vectors) => {
           this.vectors[group] = vectors ?? NO_VECTORS;
         }),
@@ -214,18 +268,39 @@ export class CanvasMap extends DisplayComponent<CanvasMapProps> {
       this.handleNewTraffic(data);
     });
 
-    sub
+    let revealAfterPaint = false;
+    const paint = sub
       .on('simTime')
       .whenChangedBy(8)
-      .handle((value) => {
-        this.handleFrame(value - this.lastFrameTimestamp);
+      .handle(() => {
+        if (revealAfterPaint) {
+          this.pwpLayer.resetDrawTime();
+        }
+        this.handleFrame();
+        if (revealAfterPaint) {
+          this.canvasRef.instance.style.visibility = 'visible';
+          revealAfterPaint = false;
+        }
+      }, true);
 
-        this.lastFrameTimestamp = value;
-      });
+    this.subscriptions.push(
+      paint,
+      this.shouldPaint.sub((visible) => {
+        if (visible) {
+          revealAfterPaint = true;
+          paint.resume();
+        } else {
+          paint.pause();
+          this.canvasRef.instance.style.visibility = 'hidden';
+        }
+      }, true),
+    );
   }
 
   public destroy(): void {
-    this.vectorSubscriptions.forEach((subscription) => subscription.destroy());
+    this.subscriptions.forEach((subscription) => subscription.destroy());
+    this.shouldPaint.destroy();
+    this.mapTransform.destroy();
     super.destroy();
   }
 
@@ -306,64 +381,13 @@ export class CanvasMap extends DisplayComponent<CanvasMapProps> {
 
   private handleNewTraffic(newTraffic: NdTraffic[]) {
     this.traffic.length = 0; // Reset traffic display
-    if (this.mapMode.get() !== EfisNdMode.PLAN) {
+    const mode = this.mapMode.get();
+    if (mode !== EfisNdMode.PLAN) {
+      const tcasMask = mode === -1 ? undefined : TCAS_MASKS[mode];
       newTraffic.forEach((intruder: NdTraffic) => {
-        const latLong: Coordinates = { lat: intruder.lat, long: intruder.lon };
-        let [x, y] = this.mapParams.coordinatesToXYy(latLong);
-
-        let tcasMask;
-        switch (this.mapMode.get()) {
-          case EfisNdMode.ARC:
-            tcasMask = [
-              [-384, -83],
-              [-384, 227],
-              [-264, 227],
-              [-210, 286],
-              [-210, 370],
-              [210, 370],
-              [210, 227],
-              [267, 166],
-              [384, 166],
-              [384, -83],
-              [340, -128],
-              [300, -163],
-              [240, -204.5],
-              [180, -233],
-              [100, -255],
-              [0, -265],
-              [-100, -255],
-              [-180, -233],
-              [-240, -204.5],
-              [-300, -163],
-              [-340, -128],
-              [-384, -83],
-            ];
-            break;
-          case EfisNdMode.ROSE_NAV:
-          case EfisNdMode.ROSE_ILS:
-          case EfisNdMode.ROSE_VOR:
-            tcasMask = [
-              [-340, -227],
-              [-103, -227],
-              [-50, -244],
-              [0, -250],
-              [50, -244],
-              [103, -227],
-              [340, -227],
-              [340, 180],
-              [267, 180],
-              [210, 241],
-              [210, 383],
-              [-210, 383],
-              [-210, 300],
-              [-264, 241],
-              [-340, 241],
-              [-340, -227],
-            ];
-            break;
-          default:
-            break;
-        }
+        this.trafficCoordinates.lat = intruder.lat;
+        this.trafficCoordinates.long = intruder.lon;
+        let [x, y] = this.mapParams.coordinatesToXYy(this.trafficCoordinates, this.projectedPoint);
 
         // Full time option installed: For all ranges except in ZOOM ranges NDRange > 9NM
         if (tcasMask !== undefined && !MathUtils.pointInPolygon(x, y, tcasMask)) {
@@ -382,7 +406,7 @@ export class CanvasMap extends DisplayComponent<CanvasMapProps> {
     this.trafficLayer.data = this.traffic; // Populate with new traffic
   }
 
-  private handleFrame(_deltaTime: number) {
+  private handleFrame() {
     const canvas = this.canvasRef.instance;
     const context = canvas.getContext('2d');
 
@@ -481,11 +505,11 @@ export class CanvasMap extends DisplayComponent<CanvasMapProps> {
 
     switch (vector.type) {
       case 0: {
-        const [sx, sy] = this.mapParams.coordinatesToXYy(vector.startPoint);
+        const [sx, sy] = this.mapParams.coordinatesToXYy(vector.startPoint, this.projectedPoint);
         const rsx = sx + size / 2;
         const rsy = sy + size / 2;
 
-        const [ex, ey] = this.mapParams.coordinatesToXYy(vector.endPoint);
+        const [ex, ey] = this.mapParams.coordinatesToXYy(vector.endPoint, this.projectedPoint);
         const rex = ex + size / 2;
         const rey = ey + size / 2;
 
@@ -494,11 +518,11 @@ export class CanvasMap extends DisplayComponent<CanvasMapProps> {
         break;
       }
       case 1: {
-        const [sx, sy] = this.mapParams.coordinatesToXYy(vector.startPoint);
+        const [sx, sy] = this.mapParams.coordinatesToXYy(vector.startPoint, this.projectedPoint);
         const rsx = sx + size / 2;
         const rsy = sy + size / 2;
 
-        const [ex, ey] = this.mapParams.coordinatesToXYy(vector.endPoint);
+        const [ex, ey] = this.mapParams.coordinatesToXYy(vector.endPoint, this.projectedPoint);
         const rex = ex + size / 2;
         const rey = ey + size / 2;
 
@@ -520,33 +544,18 @@ export class CanvasMap extends DisplayComponent<CanvasMapProps> {
   }
 
   render(): VNode | null {
+    const mapStyle = {
+      width: '768px',
+      height: '768px',
+      position: 'absolute',
+      top: '0',
+      left: '0',
+      transform: this.mapTransform,
+    };
     return (
       <>
-        <canvas
-          ref={this.canvasRef}
-          width={768}
-          height={768}
-          class="nd-canvas-map"
-          style={MappedSubject.create(
-            ([r, x, y]) => {
-              return `width: ${r}px; height: ${r}px; position: absolute; top: 0; left: 0; transform: translate(${-(r / 2) + x}px, ${-(r / 2) + y}px)`;
-            },
-            Subject.create(768),
-            this.props.x,
-            this.props.y,
-          )}
-        />
-        <div
-          ref={this.touchContainerRef}
-          style={MappedSubject.create(
-            ([r, x, y]) => {
-              return `width: ${r}px; height: ${r}px; position: absolute; top: 0; left: 0; transform: translate(${-(r / 2) + x}px, ${-(r / 2) + y}px)`;
-            },
-            Subject.create(768),
-            this.props.x,
-            this.props.y,
-          )}
-        />
+        <canvas ref={this.canvasRef} width={768} height={768} class="nd-canvas-map" style={mapStyle} />
+        <div ref={this.touchContainerRef} style={mapStyle} />
       </>
     );
   }
