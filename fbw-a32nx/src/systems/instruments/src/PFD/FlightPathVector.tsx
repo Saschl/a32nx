@@ -1,9 +1,9 @@
 // @ts-strict-ignore
-// Copyright (c) 2021-2023 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
-import { ClockEvents, DisplayComponent, FSComponent, Subject, VNode } from '@microsoft/msfs-sdk';
+import { ClockEvents, CssTransformBuilder, DisplayComponent, FSComponent, Subject, VNode } from '@microsoft/msfs-sdk';
 import { ArincEventBus, Arinc429Word, Arinc429WordData } from '@flybywiresim/fbw-sdk';
 import { FcuBus } from './shared/FcuBusProvider';
 
@@ -23,7 +23,9 @@ interface FlightPathVectorData {
 }
 
 export class FlightPathVector extends DisplayComponent<{ bus: ArincEventBus }> {
-  private bird = FSComponent.createRef<SVGGElement>();
+  private readonly translation = CssTransformBuilder.translate3d('px');
+  private readonly transform = Subject.create(this.translation.resolve());
+  private readonly isBirdHidden = Subject.create(false);
 
   private readonly fpvFlagVisible = Subject.create(false);
 
@@ -79,14 +81,14 @@ export class FlightPathVector extends DisplayComponent<{ bus: ArincEventBus }> {
         const daAndFpaValid = this.data.fpa.isNormalOperation() && this.data.da.isNormalOperation();
         if (trkFpaActive && daAndFpaValid) {
           this.fpvFlagVisible.set(false);
-          this.bird.instance.classList.remove('HiddenElement');
+          this.isBirdHidden.set(false);
           this.moveBird();
         } else if (!trkFpaActive) {
           this.fpvFlagVisible.set(false);
-          this.bird.instance.classList.add('HiddenElement');
+          this.isBirdHidden.set(true);
         } else if (trkFpaActive && this.data.pitch.isNormalOperation() && this.data.roll.isNormalOperation()) {
           this.fpvFlagVisible.set(true);
-          this.bird.instance.classList.add('HiddenElement');
+          this.isBirdHidden.set(true);
         }
       }
     });
@@ -102,13 +104,14 @@ export class FlightPathVector extends DisplayComponent<{ bus: ArincEventBus }> {
     const xOffset = daLimConv * rollCos - pitchSubFpaConv * rollSin;
     const yOffset = pitchSubFpaConv * rollCos + daLimConv * rollSin;
 
-    this.bird.instance.style.transform = `translate3d(${xOffset}px, ${yOffset}px, 0px)`;
+    this.translation.set(xOffset, yOffset, 0, 0.01, 0.01);
+    this.transform.set(this.translation.resolve());
   }
 
   render(): VNode {
     return (
       <>
-        <g ref={this.bird} id="bird">
+        <g id="bird" class={{ HiddenElement: this.isBirdHidden }} style={{ transform: this.transform }}>
           <svg
             x="53.4"
             y="65.3"

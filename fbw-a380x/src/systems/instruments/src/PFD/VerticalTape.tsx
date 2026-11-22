@@ -1,4 +1,4 @@
-import { DisplayComponent, FSComponent, NodeReference, Subscribable, VNode } from '@microsoft/msfs-sdk';
+import { DisplayComponent, FSComponent, MathUtils, NodeReference, Subscribable, VNode } from '@microsoft/msfs-sdk';
 
 interface VerticalTapeProps {
   displayRange: number;
@@ -103,6 +103,8 @@ export class VerticalTape extends DisplayComponent<VerticalTapeProps> {
   onAfterRender(node: VNode): void {
     super.onAfterRender(node);
 
+    let lastOffset: number | undefined;
+    let lastLowestValue: number | undefined;
     this.props.tapeValue.sub((newValue) => {
       const multiplier = 100;
       const currentValueAtPrecision = Math.round(newValue * multiplier) / multiplier;
@@ -111,6 +113,12 @@ export class VerticalTape extends DisplayComponent<VerticalTapeProps> {
         this.props.lowerLimit ?? -Infinity,
       );
 
+      const offset = MathUtils.round((clampedValue * this.props.distanceSpacing) / this.props.valueSpacing, 0.01);
+      if (offset !== lastOffset) {
+        this.refElement.instance.style.transform = `translate3d(0px, ${offset}px, 0px)`;
+        lastOffset = offset;
+      }
+
       let lowestValue = Math.max(
         Math.round((clampedValue - this.props.displayRange) / this.props.valueSpacing) * this.props.valueSpacing,
         this.props.lowerLimit,
@@ -118,6 +126,11 @@ export class VerticalTape extends DisplayComponent<VerticalTapeProps> {
       if (lowestValue < currentValueAtPrecision - this.props.displayRange) {
         lowestValue += this.props.valueSpacing;
       }
+
+      if (lowestValue === lastLowestValue) {
+        return;
+      }
+      lastLowestValue = lowestValue;
 
       for (let i = 0; i < this.tickRefs.length - 1; i++) {
         const elementValue = lowestValue + i * this.props.valueSpacing;
@@ -147,8 +160,6 @@ export class VerticalTape extends DisplayComponent<VerticalTapeProps> {
           }
         }
       }
-
-      this.refElement.instance.style.transform = `translate3d(0px, ${(clampedValue * this.props.distanceSpacing) / this.props.valueSpacing}px, 0px)`;
     }, true);
   }
 

@@ -1,8 +1,8 @@
-// Copyright (c) 2021-2023 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
-import { DisplayComponent, FSComponent, Subject, Subscribable, VNode } from '@microsoft/msfs-sdk';
+import { DisplayComponent, FSComponent, MathUtils, Subject, Subscribable, VNode } from '@microsoft/msfs-sdk';
 import { ArincEventBus, Arinc429Register, Arinc429Word, Arinc429WordData } from '@flybywiresim/fbw-sdk';
 
 import { FlightPathDirector } from './FlightPathDirector';
@@ -273,13 +273,11 @@ class FlightDirector extends DisplayComponent<{ bus: ArincEventBus }> {
 
   private rightMainGearCompressed = false;
 
-  private lateralRef1 = FSComponent.createRef<SVGPathElement>();
+  private readonly rollOffset = Subject.create(0);
+  private readonly rollTransform = this.rollOffset.map((offset) => `translate3d(${offset}px, 0px, 0px)`);
 
-  private lateralRef2 = FSComponent.createRef<SVGPathElement>();
-
-  private verticalRef1 = FSComponent.createRef<SVGPathElement>();
-
-  private verticalRef2 = FSComponent.createRef<SVGPathElement>();
+  private readonly pitchOffset = Subject.create(0);
+  private readonly pitchTransform = this.pitchOffset.map((offset) => `translate3d(0px, ${offset}px, 0px)`);
 
   private readonly fdFlagVisibleSub = Subject.create(false);
 
@@ -300,29 +298,17 @@ class FlightDirector extends DisplayComponent<{ bus: ArincEventBus }> {
     const showRoll =
       showFd && !trkFpaActive && !(this.fdRollCommand.isFailureWarning() || this.fdRollCommand.isNoComputedData());
 
+    this.lateralVisible.set(showRoll);
     if (showRoll) {
-      const FDRollOffset = Math.min(Math.max(this.fdRollCommand.value, -45), 45) * 0.44;
-
-      this.lateralVisible.set(true);
-      this.lateralRef1.instance.style.transform = `translate3d(${FDRollOffset}px, 0px, 0px)`;
-
-      this.lateralRef2.instance.style.transform = `translate3d(${FDRollOffset}px, 0px, 0px)`;
-    } else {
-      this.lateralVisible.set(false);
+      this.rollOffset.set(MathUtils.round(MathUtils.clamp(this.fdRollCommand.value, -45, 45) * 0.44, 0.01));
     }
 
     const showPitch =
       showFd && !trkFpaActive && !(this.fdPitchCommand.isFailureWarning() || this.fdPitchCommand.isNoComputedData());
 
+    this.longitudinalVisible.set(showPitch);
     if (showPitch) {
-      const FDPitchOffset = Math.min(Math.max(this.fdPitchCommand.value, -22.5), 22.5) * 0.89;
-
-      this.longitudinalVisible.set(true);
-      this.verticalRef1.instance.style.transform = `translate3d(0px, ${FDPitchOffset}px, 0px)`;
-
-      this.verticalRef2.instance.style.transform = `translate3d(0px, ${FDPitchOffset}px, 0px)`;
-    } else {
-      this.longitudinalVisible.set(false);
+      this.pitchOffset.set(MathUtils.round(MathUtils.clamp(this.fdPitchCommand.value, -22.5, 22.5) * 0.89, 0.01));
     }
 
     const onGround = this.leftMainGearCompressed || this.rightMainGearCompressed;
@@ -451,7 +437,7 @@ class FlightDirector extends DisplayComponent<{ bus: ArincEventBus }> {
           visible={this.lateralVisible}
           flashing={this.lateralShouldFlash}
         >
-          <path ref={this.lateralRef1} class="ThickOutline" d="m68.903 61.672v38.302" />
+          <path style={{ transform: this.rollTransform }} class="ThickOutline" d="m68.903 61.672v38.302" />
         </FlashOneHertz>
 
         <FlashOneHertz
@@ -460,7 +446,7 @@ class FlightDirector extends DisplayComponent<{ bus: ArincEventBus }> {
           visible={this.longitudinalVisible}
           flashing={this.longitudinalShouldFlash}
         >
-          <path ref={this.verticalRef1} class="ThickOutline" d="m49.263 80.823h39.287" />
+          <path style={{ transform: this.pitchTransform }} class="ThickOutline" d="m49.263 80.823h39.287" />
         </FlashOneHertz>
 
         <FlashOneHertz
@@ -469,7 +455,12 @@ class FlightDirector extends DisplayComponent<{ bus: ArincEventBus }> {
           visible={this.lateralVisible}
           flashing={this.lateralShouldFlash}
         >
-          <path ref={this.lateralRef2} class="ThickStroke Green" id="FlightDirectorRoll" d="m68.903 61.672v38.302" />
+          <path
+            style={{ transform: this.rollTransform }}
+            class="ThickStroke Green"
+            id="FlightDirectorRoll"
+            d="m68.903 61.672v38.302"
+          />
         </FlashOneHertz>
 
         <FlashOneHertz
@@ -478,7 +469,12 @@ class FlightDirector extends DisplayComponent<{ bus: ArincEventBus }> {
           visible={this.longitudinalVisible}
           flashing={this.longitudinalShouldFlash}
         >
-          <path ref={this.verticalRef2} class="ThickStroke Green" id="FlightDirectorPitch" d="m49.263 80.823h39.287" />
+          <path
+            style={{ transform: this.pitchTransform }}
+            class="ThickStroke Green"
+            id="FlightDirectorPitch"
+            d="m49.263 80.823h39.287"
+          />
         </FlashOneHertz>
 
         <FlashOneHertz bus={this.props.bus} flashDuration={9} visible={this.fdFlagVisibleSub}>

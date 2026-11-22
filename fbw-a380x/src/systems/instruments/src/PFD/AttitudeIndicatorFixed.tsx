@@ -208,7 +208,7 @@ class FDYawBar extends DisplayComponent<{ bus: EventBus }> {
   private fdActive = ConsumerSubject.create(this.sub.on('fd_engaged'), false);
 
   private readonly transform = this.fdYawCommand.map((word) => {
-    const offset = -Math.max(Math.min(word.value, 45), -45) * 0.44;
+    const offset = MathUtils.round(-Math.max(Math.min(word.value, 45), -45) * 0.44, 0.01);
 
     return `translate3d(${offset}px, 0px, 0px)`;
   });
@@ -264,7 +264,7 @@ class FlightDirector extends DisplayComponent<{ bus: EventBus }> {
   private readonly longitudinalShouldFlash = this.primFgDiscreteWord5.map((word) => word.bitValueOr(26, false));
 
   private readonly rollTransform = this.fdRollCommand.map((word) => {
-    const offset = Math.min(Math.max(word.value, -45), 45) * 0.44;
+    const offset = MathUtils.round(Math.min(Math.max(word.value, -45), 45) * 0.44, 0.01);
 
     return `translate3d(${offset}px, 0px, 0px)`;
   });
@@ -276,7 +276,7 @@ class FlightDirector extends DisplayComponent<{ bus: EventBus }> {
   );
 
   private readonly pitchTransform = this.fdPitchCommand.map((word) => {
-    const offset = Math.min(Math.max(word.value, -22.5), 22.5) * 0.89;
+    const offset = MathUtils.round(Math.min(Math.max(word.value, -22.5), 22.5) * 0.89, 0.01);
 
     return `translate3d(0px, ${offset}px, 0px)`;
   });

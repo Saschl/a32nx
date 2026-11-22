@@ -1,4 +1,4 @@
-// Copyright (c) 2021-2023 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
@@ -480,23 +480,30 @@ class GlideSlopeIndicator extends DisplayComponent<{ bus: ArincEventBus; instrum
 
   private glideSlopeDiamond = FSComponent.createRef<SVGPathElement>();
 
+  private shownDiamond?: SVGPathElement;
+  private lastDiamondOffset?: number;
+
   private handleGlideSlopeError(glideSlopeError: number): void {
     const deviation = this.lagFilter.step(glideSlopeError, this.props.instrument.deltaTime / 1000);
     const dots = deviation / 0.4;
 
+    let diamond = this.glideSlopeDiamond.instance;
     if (dots > 2) {
-      this.upperDiamond.instance.classList.remove('HiddenElement');
-      this.lowerDiamond.instance.classList.add('HiddenElement');
-      this.glideSlopeDiamond.instance.classList.add('HiddenElement');
+      diamond = this.upperDiamond.instance;
     } else if (dots < -2) {
-      this.upperDiamond.instance.classList.add('HiddenElement');
-      this.lowerDiamond.instance.classList.remove('HiddenElement');
-      this.glideSlopeDiamond.instance.classList.add('HiddenElement');
+      diamond = this.lowerDiamond.instance;
     } else {
-      this.upperDiamond.instance.classList.add('HiddenElement');
-      this.lowerDiamond.instance.classList.add('HiddenElement');
-      this.glideSlopeDiamond.instance.classList.remove('HiddenElement');
-      this.glideSlopeDiamond.instance.style.transform = `translate3d(0px, ${(dots * 30.238) / 2}px, 0px)`;
+      const offset = MathUtils.round((dots * 30.238) / 2, 0.01);
+      if (offset !== this.lastDiamondOffset) {
+        diamond.style.transform = `translate3d(0px, ${offset}px, 0px)`;
+        this.lastDiamondOffset = offset;
+      }
+    }
+
+    if (diamond !== this.shownDiamond) {
+      this.shownDiamond?.classList.add('HiddenElement');
+      diamond.classList.remove('HiddenElement');
+      this.shownDiamond = diamond;
     }
   }
 

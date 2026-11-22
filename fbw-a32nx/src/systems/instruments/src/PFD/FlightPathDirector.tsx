@@ -1,9 +1,18 @@
 // @ts-strict-ignore
-// Copyright (c) 2021-2023 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
-import { ClockEvents, DisplayComponent, FSComponent, Subject, Subscribable, VNode } from '@microsoft/msfs-sdk';
+import {
+  ClockEvents,
+  CssTransformBuilder,
+  DisplayComponent,
+  FSComponent,
+  MathUtils,
+  Subject,
+  Subscribable,
+  VNode,
+} from '@microsoft/msfs-sdk';
 import { ArincEventBus, Arinc429Word, Arinc429WordData } from '@flybywiresim/fbw-sdk';
 import { FcuBus } from './shared/FcuBusProvider';
 import { FgBus } from './shared/FgBusProvider';
@@ -52,9 +61,9 @@ export class FlightPathDirector extends DisplayComponent<{
 
   private readonly isVisible = Subject.create(false);
 
-  private birdPath = FSComponent.createRef<SVGGElement>();
-
-  private birdPathWings = FSComponent.createRef<SVGGElement>();
+  private readonly translation = CssTransformBuilder.translate3d('px');
+  private readonly transform = Subject.create(this.translation.resolve());
+  private readonly wingAngle = Subject.create(0);
 
   private readonly shouldFlash = Subject.create(false);
 
@@ -162,10 +171,8 @@ export class FlightPathDirector extends DisplayComponent<{
       this.data.fdOff ||
       this.props.isAttExcessive.get()
     ) {
-      this.birdPath.instance.style.visibility = 'hidden';
       this.isVisible.set(false);
     } else {
-      this.birdPath.instance.style.visibility = 'visible';
       this.isVisible.set(true);
     }
   }
@@ -190,8 +197,9 @@ export class FlightPathDirector extends DisplayComponent<{
       const xOffset = xOffsetFpv - FDPitchOrderLim * rollSin;
       const yOffset = yOffsetFpv + FDPitchOrderLim * rollCos;
 
-      this.birdPath.instance.style.transform = `translate3d(${xOffset}px, ${yOffset}px, 0px)`;
-      this.birdPathWings.instance.setAttribute('transform', `rotate(${FDRollOffset} 15.5 15.5)`);
+      this.translation.set(xOffset, yOffset, 0, 0.01, 0.01);
+      this.transform.set(this.translation.resolve());
+      this.wingAngle.set(MathUtils.round(FDRollOffset, 0.01));
     }
     this.needsUpdate = false;
   }
@@ -205,7 +213,7 @@ export class FlightPathDirector extends DisplayComponent<{
 
   render(): VNode {
     return (
-      <g ref={this.birdPath}>
+      <g style={{ transform: this.transform, visibility: this.isVisible.map((v) => (v ? 'visible' : 'hidden')) }}>
         <svg
           x="53.4"
           y="65.3"
@@ -221,7 +229,7 @@ export class FlightPathDirector extends DisplayComponent<{
             visible={this.isVisible}
             flashing={this.shouldFlash}
           >
-            <g ref={this.birdPathWings} class="CornerRound">
+            <g transform={this.wingAngle.map((angle) => `rotate(${angle} 15.5 15.5)`)} class="CornerRound">
               <path
                 class="NormalOutline"
                 // eslint-disable-next-line max-len

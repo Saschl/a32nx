@@ -4,6 +4,7 @@ import {
   DisplayComponent,
   EventBus,
   FSComponent,
+  MathUtils,
   Subject,
   Subscribable,
   VNode,
@@ -278,9 +279,9 @@ class VSpeedText extends DisplayComponent<{
   yOffset: Subscribable<number>;
   textColour: Subscribable<string>;
 }> {
-  private vsTextRef = FSComponent.createRef<SVGTextElement>();
-
-  private groupRef = FSComponent.createRef<SVGGElement>();
+  private readonly text = Subject.create('');
+  private readonly visibility = Subject.create('hidden');
+  private readonly offset = Subject.create(0);
 
   onAfterRender(node: VNode): void {
     super.onAfterRender(node);
@@ -291,31 +292,32 @@ class VSpeedText extends DisplayComponent<{
       const absVSpeed = Math.abs(vs.value);
 
       if (absVSpeed < 200) {
-        this.groupRef.instance.setAttribute('visibility', 'hidden');
+        this.visibility.set('hidden');
         return;
       }
-      this.groupRef.instance.setAttribute('visibility', 'visible');
 
-      const sign = Math.sign(vs.value);
-
-      const textOffset = this.props.yOffset.get() - sign * 2.4;
-
-      const text = (Math.round(absVSpeed / 100) < 10 ? '0' : '') + Math.round(absVSpeed / 100).toString();
-      this.vsTextRef.instance.textContent = text;
-      this.groupRef.instance.setAttribute('transform', `translate(0 ${textOffset})`);
+      this.visibility.set('visible');
+      this.text.set(
+        Math.round(absVSpeed / 100)
+          .toString()
+          .padStart(2, '0'),
+      );
+      this.offset.set(MathUtils.round(this.props.yOffset.get() - Math.sign(vs.value) * 2.4, 0.01));
     });
-
-    this.props.textColour.sub((colour) => {
-      const className = `FontSmallest MiddleAlign ${colour}`;
-      this.vsTextRef.instance.setAttribute('class', className);
-    }, true);
   }
 
   render(): VNode {
     return (
-      <g ref={this.groupRef} id="VSpeedTextGroup">
+      <g id="VSpeedTextGroup" visibility={this.visibility} transform={this.offset.map((y) => `translate(0 ${y})`)}>
         <path class="BackgroundFill" d="m158.4 83.011h-7.0514v-4.3989h7.0514z" />
-        <text ref={this.vsTextRef} id="VSpeedText" x="155.14055" y="82.554756" />
+        <text
+          class={this.props.textColour.map((colour) => `FontSmallest MiddleAlign ${colour}`)}
+          id="VSpeedText"
+          x="155.14055"
+          y="82.554756"
+        >
+          {this.text}
+        </text>
       </g>
     );
   }

@@ -10,7 +10,12 @@ import {
   VNode,
 } from '@microsoft/msfs-sdk';
 import { getDisplayIndex } from './PFD';
-import { Arinc429ConsumerSubject, Arinc429LocalVarConsumerSubject, ArincEventBus } from '@flybywiresim/fbw-sdk';
+import {
+  Arinc429ConsumerSubject,
+  Arinc429LocalVarConsumerSubject,
+  ArincEventBus,
+  MathUtils,
+} from '@flybywiresim/fbw-sdk';
 import { Arinc429Values } from './shared/ArincValueProvider';
 import { PFDSimvars } from './shared/PFDSimvarPublisher';
 import { LagFilter } from './PFDUtils';
@@ -136,13 +141,13 @@ class LandingSystemInfo extends DisplayComponent<{ bus: EventBus; isVisible: Sub
 
   private freqTextTrailing = Subject.create('');
 
-  private navFreq = 0;
-
   private dme = 0;
 
-  private dmeVisibilitySub = Subject.create('hidden');
+  private displayedDistance?: number;
 
-  private destRef = FSComponent.createRef<SVGTextElement>();
+  private readonly distLeading = Subject.create('');
+  private readonly distTrailing = Subject.create('');
+  private readonly dmeVisibilitySub = Subject.create('display: none');
 
   onAfterRender(node: VNode): void {
     super.onAfterRender(node);
@@ -154,23 +159,24 @@ class LandingSystemInfo extends DisplayComponent<{ bus: EventBus; isVisible: Sub
       .whenChanged()
       .handle((hasDme) => {
         this.hasDme = hasDme;
-        this.updateContents();
+        this.dmeVisibilitySub.set(hasDme ? 'display: inline' : 'display: none');
+        if (hasDme) {
+          this.updateDistance();
+        }
       });
 
     sub
       .on('navIdent')
       .whenChanged()
-      .handle((navIdent) => {
-        this.identText.set(navIdent);
-        this.updateContents();
-      });
+      .handle((ident) => this.identText.set(ident));
 
     sub
       .on('navFreq')
       .whenChanged()
-      .handle((navFreq) => {
-        this.navFreq = navFreq;
-        this.updateContents();
+      .handle((frequency) => {
+        const [leading, trailing] = (Math.round(frequency * 1000) / 1000).toString().split('.');
+        this.freqTextLeading.set(leading === '0' ? '' : leading);
+        this.freqTextTrailing.set(trailing ? `.${trailing.padEnd(2, '0')}` : '');
       });
 
     sub
@@ -178,39 +184,23 @@ class LandingSystemInfo extends DisplayComponent<{ bus: EventBus; isVisible: Sub
       .whenChanged()
       .handle((dme) => {
         this.dme = dme;
-        this.updateContents();
+        if (this.hasDme) {
+          this.updateDistance();
+        }
       });
   }
 
-  private updateContents() {
-    const freqTextSplit = (Math.round(this.navFreq * 1000) / 1000).toString().split('.');
-    this.freqTextLeading.set(freqTextSplit[0] === '0' ? '' : freqTextSplit[0]);
-    if (freqTextSplit[1]) {
-      this.freqTextTrailing.set(`.${freqTextSplit[1].padEnd(2, '0')}`);
-    } else {
-      this.freqTextTrailing.set('');
+  private updateDistance(): void {
+    const tenths = Math.round(this.dme * 10) / 10;
+    const distance = tenths < 20 ? tenths : Math.round(tenths);
+    if (distance === this.displayedDistance) {
+      return;
     }
 
-    let distLeading = '';
-    let distTrailing = '';
-    if (this.hasDme) {
-      this.dmeVisibilitySub.set('display: inline');
-      const dist = Math.round(this.dme * 10) / 10;
-
-      if (dist < 20) {
-        const distSplit = dist.toString().split('.');
-
-        distLeading = distSplit[0];
-        distTrailing = `.${distSplit.length > 1 ? distSplit[1] : '0'}`;
-      } else {
-        distLeading = Math.round(dist).toString();
-        distTrailing = '';
-      }
-      // eslint-disable-next-line max-len
-      this.destRef.instance.innerHTML = `<tspan id="ILSDistLeading" class="FontLarge StartAlign">${distLeading}</tspan><tspan id="ILSDistTrailing" class="FontSmallest StartAlign">${distTrailing}</tspan>`;
-    } else {
-      this.dmeVisibilitySub.set('display: none');
-    }
+    this.displayedDistance = distance;
+    const [leading, trailing] = distance.toString().split('.');
+    this.distLeading.set(leading);
+    this.distTrailing.set(distance < 20 ? `.${trailing ?? '0'}` : '');
   }
 
   render(): VNode {
@@ -227,7 +217,14 @@ class LandingSystemInfo extends DisplayComponent<{ bus: EventBus; isVisible: Sub
         </text>
 
         <g id="ILSDistGroup" style={this.dmeVisibilitySub}>
-          <text ref={this.destRef} class="Magenta AlignLeft" x="1.3685881" y="155.26602" />
+          <text class="Magenta AlignLeft" x="1.3685881" y="155.26602">
+            <tspan id="ILSDistLeading" class="FontLarge StartAlign">
+              {this.distLeading}
+            </tspan>
+            <tspan id="ILSDistTrailing" class="FontSmallest StartAlign">
+              {this.distTrailing}
+            </tspan>
+          </text>
           <text class="Cyan FontSmallest AlignLeft" x="17.159119" y="155.22606">
             NM
           </text>
@@ -348,23 +345,30 @@ class GlideSlopeIndicator extends DisplayComponent<{ bus: EventBus; instrument: 
 
   private hasGlideSlope = false;
 
+  private shownDiamond?: SVGPathElement;
+  private lastDiamondOffset?: number;
+
   private handleGlideSlopeError(glideSlopeError: number): void {
     const deviation = this.lagFilter.step(glideSlopeError, this.props.instrument.deltaTime / 1000);
     const dots = deviation / 0.4;
 
+    let diamond = this.glideSlopeDiamond.instance;
     if (dots > 2) {
-      this.upperDiamond.instance.classList.remove('HiddenElement');
-      this.lowerDiamond.instance.classList.add('HiddenElement');
-      this.glideSlopeDiamond.instance.classList.add('HiddenElement');
+      diamond = this.upperDiamond.instance;
     } else if (dots < -2) {
-      this.upperDiamond.instance.classList.add('HiddenElement');
-      this.lowerDiamond.instance.classList.remove('HiddenElement');
-      this.glideSlopeDiamond.instance.classList.add('HiddenElement');
+      diamond = this.lowerDiamond.instance;
     } else {
-      this.upperDiamond.instance.classList.add('HiddenElement');
-      this.lowerDiamond.instance.classList.add('HiddenElement');
-      this.glideSlopeDiamond.instance.classList.remove('HiddenElement');
-      this.glideSlopeDiamond.instance.style.transform = `translate3d(0px, ${(dots * 30.238) / 2}px, 0px)`;
+      const offset = MathUtils.round((dots * 30.238) / 2, 0.01);
+      if (offset !== this.lastDiamondOffset) {
+        diamond.style.transform = `translate3d(0px, ${offset}px, 0px)`;
+        this.lastDiamondOffset = offset;
+      }
+    }
+
+    if (diamond !== this.shownDiamond) {
+      this.shownDiamond?.classList.add('HiddenElement');
+      diamond.classList.remove('HiddenElement');
+      this.shownDiamond = diamond;
     }
   }
 

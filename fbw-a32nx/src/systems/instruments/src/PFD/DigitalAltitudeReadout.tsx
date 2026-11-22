@@ -1,15 +1,17 @@
 // @ts-strict-ignore
-// Copyright (c) 2021-2023 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
 import {
   DisplayComponent,
   FSComponent,
+  MathUtils,
   MappedSubject,
   NodeReference,
   Subject,
   Subscribable,
+  Subscription,
   VNode,
 } from '@microsoft/msfs-sdk';
 import {
@@ -279,18 +281,18 @@ interface DrumProperties {
 class Drum extends DisplayComponent<DrumProperties> {
   private digitRefElements: NodeReference<SVGTextElement>[] = [];
 
-  private buildElements(amount: number) {
-    const highestValue =
-      Math.round((this.value + this.props.displayRange) / this.props.valueSpacing) * this.props.valueSpacing;
+  private readonly subscriptions: Subscription[] = [];
+  private lastOffset?: number;
+  private highestPosition?: number;
+  private highestValue?: number;
+  private showZero?: boolean;
+  private color = 'Green';
+  private readonly gRef = FSComponent.createRef<SVGGElement>();
 
+  private buildElements(amount: number) {
     const graduationElements: SVGTextElement[] = [];
 
     for (let i = 0; i < amount; i++) {
-      let elementVal = highestValue - i * this.props.valueSpacing;
-      if (!this.showZero && elementVal === 0) {
-        elementVal = NaN;
-      }
-
       const digitRef = FSComponent.createRef<SVGTextElement>();
 
       if (this.props.type === 'hundreds') {
@@ -340,71 +342,66 @@ class Drum extends DisplayComponent<DrumProperties> {
     return graduationElements;
   }
 
-  private getOffset(position: number) {
-    this.gRef.instance.style.transform = `translate3d(0px, ${(position * this.props.distanceSpacing) / this.props.valueSpacing}px, 0px)`;
-  }
-
-  private updateValue() {
-    let highestPosition =
-      Math.round((this.position + this.props.displayRange) / this.props.valueSpacing) * this.props.valueSpacing;
-    if (highestPosition > this.position + this.props.displayRange) {
-      highestPosition -= this.props.valueSpacing;
+  private updatePosition(position: number): void {
+    const { displayRange, distanceSpacing, valueSpacing } = this.props;
+    const offset = MathUtils.round((position * distanceSpacing) / valueSpacing, 0.01);
+    if (offset !== this.lastOffset) {
+      this.lastOffset = offset;
+      this.gRef.instance.style.transform = `translate3d(0px, ${offset}px, 0px)`;
     }
 
-    let highestValue =
-      Math.round((this.value + this.props.displayRange) / this.props.valueSpacing) * this.props.valueSpacing;
-    if (highestValue > this.value + this.props.displayRange) {
-      highestValue -= this.props.valueSpacing;
-    }
-
-    for (let i = 0; i < this.props.amount; i++) {
-      let elementVal = highestValue - i * this.props.valueSpacing;
-      const elementPosition = highestPosition - i * this.props.valueSpacing;
-      const offset = (-elementPosition * this.props.distanceSpacing) / this.props.valueSpacing;
-      if (!this.showZero && elementVal === 0) {
-        elementVal = NaN;
+    const highest = Math.floor((position + displayRange) / valueSpacing) * valueSpacing;
+    if (highest !== this.highestPosition) {
+      this.highestPosition = highest;
+      for (let i = 0; i < this.digitRefElements.length; i++) {
+        const digitOffset = (-(highest - i * valueSpacing) * distanceSpacing) / valueSpacing;
+        this.digitRefElements[i].instance.setAttribute('transform', `translate(0 ${digitOffset})`);
       }
-
-      const text = this.props.getText(elementVal);
-
-      this.digitRefElements[i].instance.setAttribute('transform', `translate(0 ${offset})`);
-      if (this.digitRefElements[i].instance.textContent !== text) {
-        this.digitRefElements[i].instance.textContent = text;
-      }
-      this.digitRefElements[i].instance.classList.replace('Green', this.color);
-      this.digitRefElements[i].instance.classList.replace('Amber', this.color);
     }
   }
 
-  private position = 0;
+  private updateDigits(): void {
+    const { value, displayRange, valueSpacing, getText } = this.props;
+    const highest = Math.floor((value.get() + displayRange) / valueSpacing) * valueSpacing;
+    const showZero = this.props.showZero?.get() ?? true;
+    if (highest === this.highestValue && showZero === this.showZero) {
+      return;
+    }
+    this.highestValue = highest;
+    this.showZero = showZero;
 
-  private value = 0;
-
-  private color = 'Green';
-
-  private showZero = true;
-
-  private gRef = FSComponent.createRef<SVGGElement>();
+    for (let i = 0; i < this.digitRefElements.length; i++) {
+      const digit = highest - i * valueSpacing;
+      const text = getText(!showZero && digit === 0 ? NaN : digit);
+      const element = this.digitRefElements[i].instance;
+      if (element.textContent !== text) {
+        element.textContent = text;
+      }
+    }
+  }
 
   onAfterRender(node: VNode): void {
     super.onAfterRender(node);
+    this.subscriptions.push(
+      this.props.position.sub((position) => this.updatePosition(position), true),
+      this.props.value.sub(() => this.updateDigits(), true),
+      this.props.color.sub((color) => {
+        if (color !== this.color) {
+          for (const ref of this.digitRefElements) {
+            ref.instance.classList.replace(this.color, color);
+          }
+          this.color = color;
+        }
+      }, true),
+    );
+    if (this.props.showZero) {
+      this.subscriptions.push(this.props.showZero.sub(() => this.updateDigits()));
+    }
+  }
 
-    this.props.position.sub((p) => {
-      this.position = p;
-      this.getOffset(p);
-    }, true);
-    this.props.value.sub((p) => {
-      this.value = p;
-      this.updateValue();
-    }, true);
-    this.props.color.sub((p) => {
-      this.color = p;
-      this.updateValue();
-    });
-    this.props.showZero?.sub((p) => {
-      this.showZero = p;
-      this.updateValue();
-    }, true);
+  public destroy(): void {
+    this.subscriptions.forEach((subscription) => subscription.destroy());
+    super.destroy();
   }
 
   render(): VNode {
