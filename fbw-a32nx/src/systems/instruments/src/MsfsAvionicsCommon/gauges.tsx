@@ -1,9 +1,11 @@
 // @ts-strict-ignore
-// Copyright (c) 2021-2023 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
 import { DisplayComponent, FSComponent, Subscribable, Subject, VNode } from '@microsoft/msfs-sdk';
+
+import { MathUtils } from '@flybywiresim/fbw-sdk';
 
 import './gauges.scss';
 
@@ -34,28 +36,6 @@ export const describeArc = (x: number, y: number, radius: number, startAngle: nu
   const largeArcFlag = arcSize <= 180 ? '0' : '1';
 
   return ['M', start.x, start.y, 'A', radius, radius, 0, largeArcFlag, 0, end.x, end.y].join(' ');
-};
-
-export const valueRadianAngleConverter = (
-  value: number,
-  min: number,
-  max: number,
-  endAngle: number,
-  startAngle: number,
-  perpendicular: boolean = false,
-) => {
-  const valuePercentage = (value - min) / (max - min);
-  const angle = perpendicular ? 0 : 90;
-  const angleInDegress =
-    startAngle > endAngle
-      ? startAngle + valuePercentage * (360 - startAngle + endAngle) - angle
-      : startAngle + valuePercentage * (endAngle - startAngle) - angle;
-  const angleInRadians = angleInDegress * (Math.PI / 180.0);
-  return {
-    x: Math.cos(angleInRadians),
-    y: Math.sin(angleInRadians),
-    angle: angleInDegress,
-  };
 };
 
 interface GaugeMarkerComponentProps {
@@ -135,58 +115,35 @@ export class GaugeMarkerComponent extends DisplayComponent<GaugeMarkerComponentP
   }
 
   update(): void {
-    const dir = valueRadianAngleConverter(this.value, this.props.min, this.props.max, this.endAngle, this.startAngle);
+    const angle = MathUtils.gaugeAngle(this.value, this.props.min, this.props.max, this.startAngle, this.endAngle) - 90;
+    const radians = angle * MathUtils.DEGREES_TO_RADIANS;
 
-    let start = {
-      x: this.props.x + dir.x * this.props.radius * this.props.multiplierInner,
-      y: this.props.y + dir.y * this.props.radius * this.props.multiplierInner,
-    };
-    let end = {
-      x: this.props.x + dir.x * this.props.radius,
-      y: this.props.y + dir.y * this.props.radius,
-    };
-
-    if (this.props.outer) {
-      start = {
-        x: this.props.x + dir.x * this.props.radius,
-        y: this.props.y + dir.y * this.props.radius,
-      };
-      end = {
-        x: this.props.x + dir.x * this.props.radius * this.props.multiplierOuter,
-        y: this.props.y + dir.y * this.props.radius * this.props.multiplierOuter,
-      };
+    const { x, y, radius, multiplierInner, multiplierOuter, outer, indicator, halfIndicator } = this.props;
+    const radialX = Math.cos(radians) * radius;
+    const radialY = Math.sin(radians) * radius;
+    const innerX = x + radialX * multiplierInner;
+    const innerY = y + radialY * multiplierInner;
+    let startX = outer ? x + radialX : innerX;
+    let startY = outer ? y + radialY : innerY;
+    if (indicator && !halfIndicator) {
+      startX = x;
+      startY = y;
     }
+    const endMultiplier = outer || indicator ? multiplierOuter : 1;
+    const endX = x + radialX * endMultiplier;
+    const endY = y + radialY * endMultiplier;
 
-    if (this.props.indicator) {
-      // Need case for EGT and other gauges which do not originate from the centre of the arc
-      // In this case use original start definition
-      if (!this.props.halfIndicator) {
-        start = { x: this.props.x, y: this.props.y };
-      }
-
-      end = {
-        x: this.props.x + dir.x * this.props.radius * this.props.multiplierOuter,
-        y: this.props.y + dir.y * this.props.radius * this.props.multiplierOuter,
-      };
-    }
-
-    // Text
-    const pos = {
-      x: this.props.x + dir.x * this.props.radius * this.props.multiplierInner + this.props.textNudgeX,
-      y: this.props.y + dir.y * this.props.radius * this.props.multiplierInner + this.props.textNudgeY,
-    };
-
-    if (Number.isNaN(start.x)) {
-      console.log(dir);
+    if (Number.isNaN(startX)) {
+      console.log(angle);
       console.log(this);
     }
 
-    this.startX.set(start.x);
-    this.startY.set(start.y);
-    this.endX.set(end.x);
-    this.endY.set(end.y);
-    this.textX.set(pos.x);
-    this.textY.set(pos.y);
+    this.startX.set(MathUtils.round(startX, 0.1));
+    this.startY.set(MathUtils.round(startY, 0.1));
+    this.endX.set(MathUtils.round(endX, 0.1));
+    this.endY.set(MathUtils.round(endY, 0.1));
+    this.textX.set(MathUtils.round(innerX + this.props.textNudgeX, 0.1));
+    this.textY.set(MathUtils.round(innerY + this.props.textNudgeY, 0.1));
     this.text.set(this.props.showValue ? Math.abs(this.value).toString() : '');
   }
 
@@ -269,13 +226,15 @@ export class GaugeMaxComponent extends DisplayComponent<GaugeMaxComponentProps> 
   }
 
   update(): void {
-    const dir = valueRadianAngleConverter(this.value, this.props.min, this.props.max, this.endAngle, this.startAngle);
+    const angle = MathUtils.gaugeAngle(this.value, this.props.min, this.props.max, this.startAngle, this.endAngle) - 90;
+    const radians = angle * MathUtils.DEGREES_TO_RADIANS;
 
-    const xy = { x: this.props.x + dir.x * this.props.radius, y: this.props.y + dir.y * this.props.radius };
+    const markerX = this.props.x + Math.cos(radians) * this.props.radius;
+    const markerY = this.props.y + Math.sin(radians) * this.props.radius;
 
-    this.rectX.set(xy.x);
-    this.rectY.set(xy.y);
-    this.transform.set(`rotate(${dir.angle} ${xy.x} ${xy.y})`);
+    this.rectX.set(markerX);
+    this.rectY.set(markerY);
+    this.transform.set(`rotate(${angle} ${markerX} ${markerY})`);
   }
 
   render(): VNode {
@@ -336,10 +295,11 @@ export class ThrottlePositionDonutComponent extends DisplayComponent<ThrottlePos
   }
 
   update(): void {
-    const dir = valueRadianAngleConverter(this.value, this.props.min, this.props.max, this.endAngle, this.startAngle);
+    const angle = MathUtils.gaugeAngle(this.value, this.props.min, this.props.max, this.startAngle, this.endAngle) - 90;
+    const radians = angle * MathUtils.DEGREES_TO_RADIANS;
 
-    this.circleX.set(dir.x * this.props.radius * 1.12);
-    this.circleY.set(dir.y * this.props.radius * 1.12);
+    this.circleX.set(MathUtils.round(Math.cos(radians) * this.props.radius * 1.12, 0.1));
+    this.circleY.set(MathUtils.round(Math.sin(radians) * this.props.radius * 1.12, 0.1));
   }
 
   render(): VNode {

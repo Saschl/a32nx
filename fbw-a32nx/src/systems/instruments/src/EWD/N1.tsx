@@ -1,4 +1,4 @@
-// Copyright (c) 2021-2023 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
@@ -11,13 +11,13 @@ import {
   Subscribable,
   VNode,
 } from '@microsoft/msfs-sdk';
+import { MathUtils } from '@flybywiresim/fbw-sdk';
 import { EwdSimvars } from './shared/EwdSimvarPublisher';
 import {
   GaugeComponent,
   GaugeMarkerComponent,
   GaugeMaxComponent,
   ThrottlePositionDonutComponent,
-  valueRadianAngleConverter,
 } from '../MsfsAvionicsCommon/gauges';
 import { Layer } from '../MsfsAvionicsCommon/Layer';
 
@@ -144,6 +144,8 @@ export class N1CommandAndTrend extends DisplayComponent<N1CommandAndTrendProps> 
 
   private n1Actual: number = 0;
 
+  private trendGeometryChanged = true;
+
   private n1Command: number = 0;
 
   private startAngle: number = 0;
@@ -182,6 +184,7 @@ export class N1CommandAndTrend extends DisplayComponent<N1CommandAndTrendProps> 
 
     this.props.gaugeN1.sub((n1) => {
       this.n1Actual = n1;
+      this.trendGeometryChanged = true;
     });
 
     sub
@@ -196,6 +199,7 @@ export class N1CommandAndTrend extends DisplayComponent<N1CommandAndTrendProps> 
       .whenChanged()
       .handle((n1) => {
         this.n1Command = n1;
+        this.trendGeometryChanged = true;
         this.n1CommandGauge.set(n1 / 10);
       });
 
@@ -205,53 +209,35 @@ export class N1CommandAndTrend extends DisplayComponent<N1CommandAndTrendProps> 
       .handle((_t) => {
         const isVisible = this.autoThrustStatus === 2 && Math.abs(this.n1Actual - this.n1Command / 10) > 0.3;
         this.visible.set(isVisible);
-        if (isVisible) {
-          const n1Command = this.n1Command / 10;
-          const n1ActualXY = valueRadianAngleConverter(
-            this.n1Actual,
-            this.props.min,
-            this.props.max,
-            this.endAngle,
-            this.startAngle,
-            true,
-          );
-          const n1CommandXY = valueRadianAngleConverter(
-            n1Command,
-            this.props.min,
-            this.props.max,
-            this.endAngle,
-            this.startAngle,
-            true,
-          );
-          const n1CommandArrow = valueRadianAngleConverter(
-            n1Command,
-            this.props.min,
-            this.props.max,
-            this.endAngle,
-            this.startAngle,
-            false,
-          );
-          const n1CommandPlusArrow = valueRadianAngleConverter(
-            n1Command,
-            this.props.min,
-            this.props.max,
-            this.n1Actual > n1Command ? n1CommandXY.angle : n1CommandXY.angle + 20,
-            this.n1Actual > n1Command ? n1CommandXY.angle - 24 : n1CommandXY.angle,
-            false,
-          );
-
-          this.startAngleTrend.set(this.n1Actual > n1Command ? n1CommandXY.angle : n1ActualXY.angle);
-          this.endAngleTrend.set(this.n1Actual > n1Command ? n1ActualXY.angle : n1CommandXY.angle);
-
-          this.startAngleGauge.set(this.n1Actual > n1Command ? n1CommandXY.angle - 20 : n1CommandXY.angle);
-          this.endAngleGauge.set(this.n1Actual > n1Command ? n1CommandXY.angle : n1CommandXY.angle + 20);
-
-          this.n1CommandStartX.set(n1CommandArrow.x * this.props.radius * 0.5);
-          this.n1CommandStartY.set(n1CommandArrow.y * this.props.radius * 0.5);
-
-          this.n1CommandEndX.set(n1CommandPlusArrow.x * this.props.radius * 0.5);
-          this.n1CommandEndY.set(n1CommandPlusArrow.y * this.props.radius * 0.5);
+        if (!isVisible || !this.trendGeometryChanged) {
+          return;
         }
+        this.trendGeometryChanged = false;
+
+        const n1Command = this.n1Command / 10;
+        const { min, max, radius } = this.props;
+        const decreasing = this.n1Actual > n1Command;
+        const actualAngle = MathUtils.gaugeAngle(this.n1Actual, min, max, this.startAngle, this.endAngle);
+        const commandAngle = MathUtils.gaugeAngle(n1Command, min, max, this.startAngle, this.endAngle);
+        const arrowStart = (commandAngle - 90) * MathUtils.DEGREES_TO_RADIANS;
+        const arrowEndAngle = MathUtils.gaugeAngle(
+          n1Command,
+          min,
+          max,
+          decreasing ? commandAngle - 24 : commandAngle,
+          decreasing ? commandAngle : commandAngle + 20,
+        );
+        const arrowEnd = (arrowEndAngle - 90) * MathUtils.DEGREES_TO_RADIANS;
+
+        this.startAngleTrend.set(decreasing ? commandAngle : actualAngle);
+        this.endAngleTrend.set(decreasing ? actualAngle : commandAngle);
+        this.startAngleGauge.set(decreasing ? commandAngle - 20 : commandAngle);
+        this.endAngleGauge.set(decreasing ? commandAngle : commandAngle + 20);
+
+        this.n1CommandStartX.set(Math.cos(arrowStart) * radius * 0.5);
+        this.n1CommandStartY.set(Math.sin(arrowStart) * radius * 0.5);
+        this.n1CommandEndX.set(Math.cos(arrowEnd) * radius * 0.5);
+        this.n1CommandEndY.set(Math.sin(arrowEnd) * radius * 0.5);
       });
   }
 

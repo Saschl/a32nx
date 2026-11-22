@@ -9,6 +9,8 @@ import {
   SubscribableUtils,
 } from '@microsoft/msfs-sdk';
 
+import { MathUtils } from '@flybywiresim/fbw-sdk';
+
 import './gauges.scss';
 
 export const polarToCartesian = (centerX: number, centerY: number, radius: number, angleInDegrees: number) => {
@@ -53,28 +55,6 @@ export function describeArc(
 }
 
 export const splitDecimals = (value: number) => value.toFixed(1).split('.', 2);
-
-export const valueRadianAngleConverter = (
-  value: number,
-  min: number,
-  max: number,
-  endAngle: number,
-  startAngle: number,
-  perpendicular: boolean = false,
-) => {
-  const valuePercentage = (value - min) / (max - min);
-  const angle = perpendicular ? 0 : 90;
-  const angleInDegress =
-    startAngle > endAngle
-      ? startAngle + valuePercentage * (360 - startAngle + endAngle) - angle
-      : startAngle + valuePercentage * (endAngle - startAngle) - angle;
-  const angleInRadians = angleInDegress * (Math.PI / 180.0);
-  return {
-    x: Math.cos(angleInRadians),
-    y: Math.sin(angleInRadians),
-    angle: angleInDegress,
-  };
-};
 
 interface GaugeMarkerComponentProps {
   value: Subscribable<number>;
@@ -141,65 +121,37 @@ export class GaugeMarkerComponent extends DisplayComponent<GaugeMarkerComponentP
   }
 
   update(): void {
-    const dir = valueRadianAngleConverter(
-      this.value,
-      this.props.min,
-      this.props.max,
-      this.props.endAngle,
-      this.props.startAngle,
-      this.props.reverse ?? false,
-    );
+    const angle =
+      MathUtils.gaugeAngle(this.value, this.props.min, this.props.max, this.props.startAngle, this.props.endAngle) -
+      (this.props.reverse ? 0 : 90);
+    const radians = angle * MathUtils.DEGREES_TO_RADIANS;
 
-    let start = {
-      x: this.props.x + dir.x * this.props.radius * this.props.multiplierInner,
-      y: this.props.y + dir.y * this.props.radius * this.props.multiplierInner,
-    };
-    let end = {
-      x: this.props.x + dir.x * this.props.radius,
-      y: this.props.y + dir.y * this.props.radius,
-    };
-
-    if (this.props.outer) {
-      start = {
-        x: this.props.x + dir.x * this.props.radius,
-        y: this.props.y + dir.y * this.props.radius,
-      };
-      end = {
-        x: this.props.x + dir.x * this.props.radius * this.props.multiplierOuter,
-        y: this.props.y + dir.y * this.props.radius * this.props.multiplierOuter,
-      };
+    const { x, y, radius, multiplierInner, multiplierOuter, outer, indicator, halfIndicator } = this.props;
+    const radialX = Math.cos(radians) * radius;
+    const radialY = Math.sin(radians) * radius;
+    const innerX = x + radialX * multiplierInner;
+    const innerY = y + radialY * multiplierInner;
+    let startX = outer ? x + radialX : innerX;
+    let startY = outer ? y + radialY : innerY;
+    if (indicator && !halfIndicator) {
+      startX = x;
+      startY = y;
     }
+    const endMultiplier = outer || indicator ? multiplierOuter : 1;
+    const endX = x + radialX * endMultiplier;
+    const endY = y + radialY * endMultiplier;
 
-    if (this.props.indicator) {
-      // Need case for EGT and other gauges which do not originate from the centre of the arc
-      // In this case use original start definition
-      if (!this.props.halfIndicator) {
-        start = { x: this.props.x, y: this.props.y };
-      }
-
-      end = {
-        x: this.props.x + dir.x * this.props.radius * this.props.multiplierOuter,
-        y: this.props.y + dir.y * this.props.radius * this.props.multiplierOuter,
-      };
-    }
-
-    // Text
-    const pos = {
-      x: this.props.x + dir.x * this.props.radius * this.props.multiplierInner + this.props.textNudgeX,
-      y: this.props.y + dir.y * this.props.radius * this.props.multiplierInner + this.props.textNudgeY,
-    };
-
-    if (Number.isNaN(start.x)) {
-      console.log(dir);
+    if (Number.isNaN(startX)) {
+      console.log(angle);
       console.log(this);
     }
 
-    this.startX.set(start.x);
-    this.startY.set(start.y);
-    this.endX.set(end.x);
-    this.endY.set(end.y);
-    this.textX.set(pos.x);
-    this.textY.set(pos.y);
+    this.startX.set(startX);
+    this.startY.set(startY);
+    this.endX.set(endX);
+    this.endY.set(endY);
+    this.textX.set(innerX + this.props.textNudgeX);
+    this.textY.set(innerY + this.props.textNudgeY);
     this.text.set(
       !this.props.showValue ? '' : this.props.overrideText ? this.props.overrideText : Math.abs(this.value).toString(),
     );
@@ -268,19 +220,16 @@ export class GaugeMaxComponent extends DisplayComponent<GaugeMaxComponentProps> 
   }
 
   update(): void {
-    const dir = valueRadianAngleConverter(
-      this.value,
-      this.props.min,
-      this.props.max,
-      this.props.endAngle,
-      this.props.startAngle,
-    );
+    const angle =
+      MathUtils.gaugeAngle(this.value, this.props.min, this.props.max, this.props.startAngle, this.props.endAngle) - 90;
+    const radians = angle * MathUtils.DEGREES_TO_RADIANS;
 
-    const xy = { x: this.props.x + dir.x * this.props.radius, y: this.props.y + dir.y * this.props.radius };
+    const markerX = this.props.x + Math.cos(radians) * this.props.radius;
+    const markerY = this.props.y + Math.sin(radians) * this.props.radius;
 
-    this.rectX.set(xy.x);
-    this.rectY.set(xy.y);
-    this.transform.set(`rotate(${dir.angle} ${xy.x} ${xy.y})`);
+    this.rectX.set(markerX);
+    this.rectY.set(markerY);
+    this.transform.set(`rotate(${angle} ${markerX} ${markerY})`);
   }
 
   render(): VNode {
@@ -328,17 +277,17 @@ export class ThrottlePositionDonutComponent extends DisplayComponent<ThrottlePos
   }
 
   update(): void {
-    const dir = valueRadianAngleConverter(
-      this.value,
-      this.props.min,
-      this.props.max,
-      this.props.endAngle,
-      this.props.startAngle,
-      this.props.reverse,
-    );
+    const angle =
+      MathUtils.gaugeAngle(this.value, this.props.min, this.props.max, this.props.startAngle, this.props.endAngle) -
+      (this.props.reverse ? 0 : 90);
+    const radians = angle * MathUtils.DEGREES_TO_RADIANS;
 
-    this.circleX.set(this.props.x + dir.x * this.props.radius * (this.props.outerMultiplier ?? 1.12));
-    this.circleY.set(this.props.y + dir.y * this.props.radius * (this.props.outerMultiplier ?? 1.12));
+    this.circleX.set(
+      MathUtils.round(this.props.x + Math.cos(radians) * this.props.radius * (this.props.outerMultiplier ?? 1.12), 0.1),
+    );
+    this.circleY.set(
+      MathUtils.round(this.props.y + Math.sin(radians) * this.props.radius * (this.props.outerMultiplier ?? 1.12), 0.1),
+    );
   }
 
   render(): VNode {
@@ -430,17 +379,13 @@ export class GaugeMaxEGTComponent extends DisplayComponent<GaugeMaxEGTComponentP
   }
 
   update(): void {
-    const dir = valueRadianAngleConverter(
-      this.value,
-      this.props.min,
-      this.props.max,
-      this.props.endAngle,
-      this.props.startAngle,
-    );
-    const x = this.props.x + dir.x * this.props.radius;
-    const y = this.props.y + dir.y * this.props.radius;
+    const angle =
+      MathUtils.gaugeAngle(this.value, this.props.min, this.props.max, this.props.startAngle, this.props.endAngle) - 90;
+    const radians = angle * MathUtils.DEGREES_TO_RADIANS;
+    const x = this.props.x + Math.cos(radians) * this.props.radius;
+    const y = this.props.y + Math.sin(radians) * this.props.radius;
 
-    this.angle.set(dir.angle);
+    this.angle.set(angle);
     this.path.set(`M ${x - 6},${y} l 12,0 l 0,4 l -8,0 Z`);
     this.pathTransform.set(`rotate(${this.angle.get()} ${x} ${y})`);
   }
@@ -475,35 +420,24 @@ export class GaugeThrustComponent extends DisplayComponent<GaugeThrustComponentP
 
   private readonly thrustPath = MappedSubject.create(
     ([valueIdle, valueMax]) => {
-      const valueIdleDir = valueRadianAngleConverter(
-        valueIdle,
-        this.props.min,
-        this.props.max,
-        this.props.endAngle,
-        this.props.startAngle,
-      );
-      const valueIdleEnd = {
-        x: this.props.x + valueIdleDir.x * this.props.radius,
-        y: this.props.y + valueIdleDir.y * this.props.radius,
-      };
-      const valueMaxDir = valueRadianAngleConverter(
-        valueMax,
-        this.props.min,
-        this.props.max,
-        this.props.endAngle,
-        this.props.startAngle,
-      );
-      const valueMaxEnd = {
-        x: this.props.x + valueMaxDir.x * this.props.radius,
-        y: this.props.y + valueMaxDir.y * this.props.radius,
-      };
+      const idleAngle =
+        MathUtils.gaugeAngle(valueIdle, this.props.min, this.props.max, this.props.startAngle, this.props.endAngle) -
+        90;
+      const idleRadians = idleAngle * MathUtils.DEGREES_TO_RADIANS;
+      const idleX = this.props.x + Math.cos(idleRadians) * this.props.radius;
+      const idleY = this.props.y + Math.sin(idleRadians) * this.props.radius;
+      const maxAngle =
+        MathUtils.gaugeAngle(valueMax, this.props.min, this.props.max, this.props.startAngle, this.props.endAngle) - 90;
+      const maxRadians = maxAngle * MathUtils.DEGREES_TO_RADIANS;
+      const maxX = this.props.x + Math.cos(maxRadians) * this.props.radius;
+      const maxY = this.props.y + Math.sin(maxRadians) * this.props.radius;
 
-      const diffAngle = valueMaxDir.angle - valueIdleDir.angle;
+      const diffAngle = maxAngle - idleAngle;
 
       return [
-        `M ${this.props.x},${this.props.y} L ${valueIdleEnd.x.toFixed(2)},${valueIdleEnd.y.toFixed(2)}`,
-        `A ${this.props.radius} ${this.props.radius} 0 ${Math.abs(diffAngle) < 180 || this.props.reverse ? '0' : '1'} 1 ${valueMaxEnd.x.toFixed(2)} ${valueMaxEnd.y.toFixed(2)}`,
-        `M ${valueMaxEnd.x.toFixed(2)} ${valueMaxEnd.y.toFixed(2)} L ${this.props.x},${this.props.y}`,
+        `M ${this.props.x},${this.props.y} L ${idleX.toFixed(2)},${idleY.toFixed(2)}`,
+        `A ${this.props.radius} ${this.props.radius} 0 ${Math.abs(diffAngle) < 180 || this.props.reverse ? '0' : '1'} 1 ${maxX.toFixed(2)} ${maxY.toFixed(2)}`,
+        `M ${maxX.toFixed(2)} ${maxY.toFixed(2)} L ${this.props.x},${this.props.y}`,
       ].join(' ');
     },
     this.valueIdleSub,
@@ -535,9 +469,7 @@ interface ThrustTransientComponentProps {
   thrustTarget: Subscribable<number>;
 }
 export class ThrustTransientComponent extends DisplayComponent<ThrustTransientComponentProps> {
-  private thrustActual: number = 0;
-
-  private thrustTarget: number = 0;
+  private readonly inputs = MappedSubject.create(this.props.visible, this.props.thrustActual, this.props.thrustTarget);
 
   private sweep1 = Subject.create('');
   private sweep2 = Subject.create('');
@@ -546,74 +478,49 @@ export class ThrustTransientComponent extends DisplayComponent<ThrustTransientCo
 
   private endPath = Subject.create('');
 
-  constructor(props: ThrustTransientComponentProps) {
-    super(props);
-
-    this.update();
-  }
-
-  private sweepHorizontal(radius: number) {
-    const valueIdleDir = valueRadianAngleConverter(
-      this.thrustActual,
-      this.props.min,
-      this.props.max,
-      this.props.endAngle,
-      this.props.startAngle,
-    );
-    const valueIdleEnd = {
-      x: this.props.x + valueIdleDir.x * radius,
-      y: this.props.y + valueIdleDir.y * radius,
-    };
-    const valueMaxDir = valueRadianAngleConverter(
-      this.thrustTarget,
-      this.props.min,
-      this.props.max,
-      this.props.endAngle,
-      this.props.startAngle,
-    );
-    const valueMaxEnd = {
-      x: this.props.x + valueMaxDir.x * radius,
-      y: this.props.y + valueMaxDir.y * radius,
-    };
-
-    const diffAngle = valueMaxDir.angle - valueIdleDir.angle;
-
-    return [
-      `M ${valueIdleEnd.x},${valueIdleEnd.y}`,
-      `A ${radius} ${radius} 0 ${Math.abs(diffAngle) > 180 ? '1' : '0'} ${diffAngle < 0 ? '0' : '1'} ${valueMaxEnd.x} ${valueMaxEnd.y}`,
-    ].join(' ');
-  }
-
   onAfterRender(node: VNode): void {
     super.onAfterRender(node);
-
-    this.props.thrustActual.sub((a) => {
-      this.thrustActual = a;
-      this.update();
-    });
-
-    this.props.thrustTarget.sub((a) => {
-      this.thrustTarget = a;
-      this.update();
-    });
+    this.inputs.sub(([visible, actual, target]) => {
+      if (visible) {
+        this.update(actual, target);
+      }
+    }, true);
   }
 
-  update(): void {
-    const thrustEnd = valueRadianAngleConverter(
-      this.thrustTarget,
-      this.props.min,
-      this.props.max,
-      this.props.endAngle,
-      this.props.startAngle,
-    );
-    this.endPath.set(
-      `M ${this.props.x} ${this.props.y} L ${this.props.x + thrustEnd.x * 0.8 * this.props.radius} ${this.props.y + thrustEnd.y * 0.8 * this.props.radius}`,
-    );
+  private update(actual: number, target: number): void {
+    const { x, y, radius, min, max, startAngle, endAngle } = this.props;
+    const actualAngle = MathUtils.gaugeAngle(actual, min, max, startAngle, endAngle) - 90;
+    const actualRadians = actualAngle * MathUtils.DEGREES_TO_RADIANS;
+    const targetAngle = MathUtils.gaugeAngle(target, min, max, startAngle, endAngle) - 90;
+    const targetRadians = targetAngle * MathUtils.DEGREES_TO_RADIANS;
+    const actualX = Math.cos(actualRadians);
+    const actualY = Math.sin(actualRadians);
+    const targetX = Math.cos(targetRadians);
+    const targetY = Math.sin(targetRadians);
+    const diffAngle = targetAngle - actualAngle;
+    const arcFlags = `${Math.abs(diffAngle) > 180 ? 1 : 0} ${diffAngle < 0 ? 0 : 1}`;
 
-    this.sweep1.set(this.sweepHorizontal(0.8 * this.props.radius));
-    this.sweep2.set(this.sweepHorizontal(0.65 * this.props.radius));
-    this.sweep3.set(this.sweepHorizontal(0.5 * this.props.radius));
-    this.sweep4.set(this.sweepHorizontal(0.35 * this.props.radius));
+    const sweep = (r: number) => {
+      const x1 = (x + actualX * r).toFixed(2);
+      const y1 = (y + actualY * r).toFixed(2);
+      const x2 = (x + targetX * r).toFixed(2);
+      const y2 = (y + targetY * r).toFixed(2);
+      return `M ${x1},${y1} A ${r} ${r} 0 ${arcFlags} ${x2} ${y2}`;
+    };
+
+    const outerRadius = 0.8 * radius;
+    this.endPath.set(
+      `M ${x} ${y} L ${(x + targetX * outerRadius).toFixed(2)} ${(y + targetY * outerRadius).toFixed(2)}`,
+    );
+    this.sweep1.set(sweep(outerRadius));
+    this.sweep2.set(sweep(0.65 * radius));
+    this.sweep3.set(sweep(0.5 * radius));
+    this.sweep4.set(sweep(0.35 * radius));
+  }
+
+  destroy(): void {
+    this.inputs.destroy();
+    super.destroy();
   }
 
   render(): VNode {

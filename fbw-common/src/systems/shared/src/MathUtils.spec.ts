@@ -1,4 +1,4 @@
-// Copyright (c) 2022, 2024 FlyByWire Simulations
+// Copyright (c) 2022, 2024-2026 FlyByWire Simulations
 // SPDX-License-Identifier: GPL-3.0
 
 import { describe, it, expect } from 'vitest';
@@ -62,6 +62,19 @@ describe('MathUtils.trunc', () => {
     expect(MathUtils.trunc(-40.1, 40)).toBeCloseTo(-40);
     expect(MathUtils.trunc(40.1, 40)).toBeCloseTo(40);
     expect(MathUtils.floor(1.5, 0)).toBe(NaN);
+  });
+});
+
+describe('MathUtils.gaugeAngle', () => {
+  it('interpolates clockwise through north on a wrapped scale', () => {
+    expect(MathUtils.gaugeAngle(20, 20, 100, 220, 70)).toBe(220);
+    expect(MathUtils.gaugeAngle(60, 20, 100, 220, 70)).toBe(325);
+    expect(MathUtils.gaugeAngle(100, 20, 100, 220, 70)).toBe(430);
+  });
+
+  it('preserves unwrapped angles and extrapolation beyond the scale', () => {
+    expect(MathUtils.gaugeAngle(2, 0, 4, 370, 390)).toBe(380);
+    expect(MathUtils.gaugeAngle(5, 0, 4, 370, 390)).toBe(395);
   });
 });
 

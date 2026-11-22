@@ -60,6 +60,12 @@ export class MathUtils {
     return r;
   }
 
+  /** Maps a gauge value to degrees clockwise from the top, allowing the sweep to cross 360 degrees. */
+  public static gaugeAngle(value: number, min: number, max: number, startAngle: number, endAngle: number): number {
+    const sweep = startAngle > endAngle ? 360 - startAngle + endAngle : endAngle - startAngle;
+    return startAngle + ((value - min) / (max - min)) * sweep;
+  }
+
   public static diffAngle(a: number, b: number, direction?: TurnDirection): number {
     let diff = b - a;
     while (diff > 180) {

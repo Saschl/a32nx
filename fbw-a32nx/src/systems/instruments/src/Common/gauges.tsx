@@ -1,9 +1,11 @@
 // @ts-strict-ignore
-// Copyright (c) 2021-2023 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
 import React, { FC, memo } from 'react';
+
+import { MathUtils } from '@flybywiresim/fbw-sdk';
 
 import './gauges.scss';
 
@@ -189,37 +191,6 @@ export const VerticalSegment: FC<VerticalSegmentProps> = ({
 
 export const splitDecimals = (value: number) => value.toFixed(1).split('.', 2);
 
-type valueRadianAngleConverterType = {
-  value: number;
-  min: number;
-  max: number;
-  endAngle: number;
-  startAngle: number;
-  perpendicular?: boolean;
-};
-
-export const valueRadianAngleConverter = ({
-  value,
-  min,
-  max,
-  endAngle,
-  startAngle,
-  perpendicular = false,
-}: valueRadianAngleConverterType) => {
-  const valuePercentage = (value - min) / (max - min);
-  const angle = perpendicular ? 0 : 90;
-  const angleInDegress =
-    startAngle > endAngle
-      ? startAngle + valuePercentage * (360 - startAngle + endAngle) - angle
-      : startAngle + valuePercentage * (endAngle - startAngle) - angle;
-  const angleInRadians = angleInDegress * (Math.PI / 180.0);
-  return {
-    x: Math.cos(angleInRadians),
-    y: Math.sin(angleInRadians),
-    angle: angleInDegress,
-  };
-};
-
 export type GaugeMarkerComponentType = {
   value: number;
   x: number;
@@ -268,63 +239,39 @@ export const GaugeMarkerComponent: FC<GaugeMarkerComponentType> = memo(
     halfIndicator = false,
     roundLinecap = false,
   }) => {
-    const dir = valueRadianAngleConverter({ value, min, max, endAngle, startAngle });
+    const angle = MathUtils.gaugeAngle(value, min, max, startAngle, endAngle) - 90;
+    const radians = angle * MathUtils.DEGREES_TO_RADIANS;
 
-    let start = {
-      x: x + dir.x * radius * multiplierInner,
-      y: y + dir.y * radius * multiplierInner,
-    };
-    let end = {
-      x: x + dir.x * radius,
-      y: y + dir.y * radius,
-    };
-
-    if (outer) {
-      start = {
-        x: x + dir.x * radius,
-        y: y + dir.y * radius,
-      };
-      end = {
-        x: x + dir.x * radius * multiplierOuter,
-        y: y + dir.y * radius * multiplierOuter,
-      };
+    const radialX = Math.cos(radians) * radius;
+    const radialY = Math.sin(radians) * radius;
+    const innerX = x + radialX * multiplierInner;
+    const innerY = y + radialY * multiplierInner;
+    let startX = outer ? x + radialX : innerX;
+    let startY = outer ? y + radialY : innerY;
+    if (indicator && !halfIndicator) {
+      startX = x;
+      startY = y;
     }
-
-    if (indicator) {
-      // Need case for EGT and other gauges which do not originate from the centre of the arc
-      // In this case use original start definition
-      if (!halfIndicator) {
-        start = { x, y };
-      }
-
-      end = {
-        x: x + dir.x * radius * multiplierOuter,
-        y: y + dir.y * radius * multiplierOuter,
-      };
-    }
-
-    // Text
-    const pos = {
-      x: x + dir.x * radius * multiplierInner + textNudgeX,
-      y: y + dir.y * radius * multiplierInner + textNudgeY,
-    };
+    const endMultiplier = outer || indicator ? multiplierOuter : 1;
+    const endX = x + radialX * endMultiplier;
+    const endY = y + radialY * endMultiplier;
 
     const textValue = !showValue ? '' : Math.abs(value).toString();
 
     return (
       <>
         <line
-          x1={start.x}
-          y1={start.y}
-          x2={end.x}
-          y2={end.y}
+          x1={startX}
+          y1={startY}
+          x2={endX}
+          y2={endY}
           strokeWidth={bold ? 2 : undefined}
           className={className}
           strokeLinecap={roundLinecap ? 'round' : 'square'}
         />
         <text
-          x={pos.x}
-          y={pos.y}
+          x={innerX + textNudgeX}
+          y={innerY + textNudgeY}
           className={textClassName}
           alignmentBaseline={useCentralAlignmentBaseline ? 'central' : 'auto'}
           textAnchor="middle"
@@ -377,10 +324,11 @@ type ThrottlePositionDonutComponentType = {
 
 export const ThrottlePositionDonutComponent: FC<ThrottlePositionDonutComponentType> = memo(
   ({ value, x, y, min, max, radius, startAngle, endAngle, className }) => {
-    const dir = valueRadianAngleConverter({ value, min, max, endAngle, startAngle });
+    const angle = MathUtils.gaugeAngle(value, min, max, startAngle, endAngle) - 90;
+    const radians = angle * MathUtils.DEGREES_TO_RADIANS;
 
-    x += dir.x * radius * 1.12;
-    y += dir.y * radius * 1.12;
+    x += Math.cos(radians) * radius * 1.12;
+    y += Math.sin(radians) * radius * 1.12;
 
     return (
       <>
@@ -404,22 +352,21 @@ type GaugeMaxComponentType = {
 
 export const GaugeMaxComponent: FC<GaugeMaxComponentType> = memo(
   ({ value, x, y, min, max, radius, startAngle, endAngle, className }) => {
-    const dir = valueRadianAngleConverter({ value, min, max, endAngle, startAngle });
+    const angle = MathUtils.gaugeAngle(value, min, max, startAngle, endAngle) - 90;
+    const radians = angle * MathUtils.DEGREES_TO_RADIANS;
 
-    const xy = {
-      x: x + dir.x * radius,
-      y: y + dir.y * radius,
-    };
+    const markerX = x + Math.cos(radians) * radius;
+    const markerY = y + Math.sin(radians) * radius;
 
     return (
       <>
         <rect
-          x={xy.x}
-          y={xy.y}
+          x={markerX}
+          y={markerY}
           width={6}
           height={4}
           className={className}
-          transform={`rotate(${dir.angle} ${xy.x} ${xy.y})`}
+          transform={`rotate(${angle} ${markerX} ${markerY})`}
         />
       </>
     );
