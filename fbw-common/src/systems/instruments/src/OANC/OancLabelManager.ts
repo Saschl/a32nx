@@ -1,4 +1,4 @@
-// Copyright (c) 2023-2024 FlyByWire Simulations
+// Copyright (c) 2023-2026 FlyByWire Simulations
 // SPDX-License-Identifier: GPL-3.0
 
 import { clampAngle } from 'msfs-geo';
@@ -22,6 +22,51 @@ export class OancLabelManager<T extends number> {
 
   public visibleLabelElements = new Map<Label, HTMLDivElement>();
 
+  private readonly renderedPositions = new WeakMap<
+    HTMLDivElement,
+    { x?: number; y?: number; angle?: number; style?: LabelStyle }
+  >();
+
+  private positionLabel(element: HTMLDivElement, style: LabelStyle, x: number, y: number, angle?: number) {
+    let previous = this.renderedPositions.get(element);
+    if (!previous) {
+      previous = {};
+      this.renderedPositions.set(element, previous);
+    }
+
+    const left = MathUtils.round(x, 0.1);
+    const top = MathUtils.round(y, 0.1);
+    if (left !== previous.x) {
+      element.style.left = `${left}px`;
+      previous.x = left;
+    }
+    if (top !== previous.y) {
+      element.style.top = `${top}px`;
+      previous.y = top;
+    }
+
+    const rotation = angle === undefined ? undefined : MathUtils.round(angle, 0.01);
+    if (rotation === previous.angle && style === previous.style) {
+      return;
+    }
+
+    if (rotation !== undefined) {
+      let transform = `translate(-50%, -50%) rotate(${rotation}deg)`;
+      if (style === LabelStyle.RunwayEnd || style === LabelStyle.BtvSelectedRunwayEnd) {
+        transform += ' translate(0px, 50px)';
+      } else if (style === LabelStyle.BtvSelectedRunwayArrow) {
+        transform += ' translate(0px, -100px) rotate(-180deg)';
+      } else if (style === LabelStyle.FmsSelectedRunwayEnd) {
+        transform += ' translate(0px, 82.5px)';
+      }
+      element.style.transform = transform;
+    } else if (previous.angle !== undefined) {
+      element.style.transform = 'translate(-50%, -50%)';
+    }
+    previous.style = style;
+    previous.angle = rotation;
+  }
+
   public reflowLabels(
     fmsDepRunway?: string,
     fmsLdgRunway?: string,
@@ -38,9 +83,13 @@ export class OancLabelManager<T extends number> {
 
     const rotate = -mapCurrentHeading;
 
-    if (this.oanc.doneDrawing && this.showLabels && LABEL_VISIBILITY_RULES[this.oanc.zoomLevelIndex.get()]) {
-      this.oanc.labelContainerRef.instance.style.visibility = 'inherit';
-
+    const visible = this.oanc.doneDrawing && this.showLabels && LABEL_VISIBILITY_RULES[this.oanc.zoomLevelIndex.get()];
+    const visibility = visible ? 'inherit' : 'hidden';
+    const container = this.oanc.labelContainerRef.instance;
+    if (container.style.visibility !== visibility) {
+      container.style.visibility = visibility;
+    }
+    if (visible) {
       for (const label of this.visibleLabels.getArray()) {
         const element = this.visibleLabelElements.get(label);
 
@@ -56,15 +105,11 @@ export class OancLabelManager<T extends number> {
           btvSelectedRunway,
           btvSelectedExit,
         );
-        if (label.style === LabelStyle.RunwayEnd && btvSelectedRunway) {
-          // console.log(label, this.currentFilter, fmsDepRunway, fmsLdgRunway, btvSelectedRunway, btvSelectedExit);
-        }
-
         if (!labelVisible) {
-          element.style.visibility = 'hidden';
+          if (element.style.visibility !== 'hidden') {
+            element.style.visibility = 'hidden';
+          }
           continue;
-        } else if ([LabelStyle.BtvSelectedRunwayArrow, LabelStyle.FmsSelectedRunwayEnd].includes(label.style)) {
-          element.style.visibility = 'inherit';
         }
 
         const [labelX, labelY] = label.position;
@@ -91,25 +136,19 @@ export class OancLabelManager<T extends number> {
             labelScreenY < 0 ||
             labelScreenY > OANC_RENDER_HEIGHT
           ) {
-            element.style.visibility = 'hidden';
+            if (element.style.visibility !== 'hidden') {
+              element.style.visibility = 'hidden';
+            }
             continue;
-          } else {
-            element.style.visibility = 'inherit';
           }
 
-          element.style.left = `${labelScreenX}px`;
-          element.style.top = `${labelScreenY}px`;
-          const labelRotation = label.rotation ?? 0;
-
-          if (label.style === LabelStyle.RunwayEnd || label.style === LabelStyle.BtvSelectedRunwayEnd) {
-            element.style.transform = `translate(-50%, -50%) rotate(${labelRotation - mapCurrentHeading}deg) translate(0px, 50px)`;
-          } else if (label.style === LabelStyle.BtvSelectedRunwayArrow) {
-            element.style.transform = `translate(-50%, -50%) rotate(${labelRotation - mapCurrentHeading}deg) translate(0px, -100px) rotate(-180deg)`;
-          } else if (label.style === LabelStyle.FmsSelectedRunwayEnd) {
-            element.style.transform = `translate(-50%, -50%) rotate(${labelRotation - mapCurrentHeading}deg) translate(0px, 82.5px)`;
-          } else {
-            element.style.transform = 'translate(-50%, -50%)';
-          }
+          const rotatesWithMap =
+            label.style === LabelStyle.RunwayEnd ||
+            label.style === LabelStyle.BtvSelectedRunwayEnd ||
+            label.style === LabelStyle.BtvSelectedRunwayArrow ||
+            label.style === LabelStyle.FmsSelectedRunwayEnd;
+          const angle = rotatesWithMap ? (label.rotation ?? 0) - mapCurrentHeading : undefined;
+          this.positionLabel(element, label.style, labelScreenX, labelScreenY, angle);
         } else {
           const runway = label.associatedFeature as Feature<LineString>;
 
@@ -186,18 +225,12 @@ export class OancLabelManager<T extends number> {
           x += this.oanc.modeAnimationOffsetX.get();
           y += this.oanc.modeAnimationOffsetY.get();
 
-          element.style.left = `${x}px`;
-          element.style.top = `${y}px`;
-
-          // console.log('runway line heading: ', label.text, label.rotation);
-
-          element.style.transform = `translate(-50%, -50%) rotate(${rwyAngle + (rwyAngle > 180 ? 90 : -90)}deg)`;
-
-          // console.log(`Runway intersections (${label.text}):`, intersections);
+          this.positionLabel(element, label.style, x, y, rwyAngle + (rwyAngle > 180 ? 90 : -90));
+        }
+        if (element.style.visibility !== 'inherit') {
+          element.style.visibility = 'inherit';
         }
       }
-    } else {
-      this.oanc.labelContainerRef.instance.style.visibility = 'hidden';
     }
   }
 

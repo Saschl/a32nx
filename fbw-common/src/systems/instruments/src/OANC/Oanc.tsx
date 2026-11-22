@@ -1,4 +1,4 @@
-// Copyright (c) 2023-2024 FlyByWire Simulations
+// Copyright (c) 2023-2026 FlyByWire Simulations
 // SPDX-License-Identifier: GPL-3.0
 
 import {
@@ -41,17 +41,18 @@ import {
   PolygonalStructureType,
 } from '@flybywiresim/fbw-sdk';
 
+import { bbox, centroid, featureCollection, polygon, simplify, union } from '@turf/turf';
 import {
-  bbox,
-  bboxPolygon,
-  booleanPointInPolygon,
-  centroid,
-  featureCollection,
-  polygon,
-  simplify,
-  union,
-} from '@turf/turf';
-import { Feature, FeatureCollection, Geometry, LineString, Point, Polygon, MultiPolygon, Position } from 'geojson';
+  BBox,
+  Feature,
+  FeatureCollection,
+  Geometry,
+  LineString,
+  Point,
+  Polygon,
+  MultiPolygon,
+  Position,
+} from 'geojson';
 import { bearingTo, clampAngle, Coordinates, distanceTo, placeBearingDistance } from 'msfs-geo';
 
 import { reciprocal } from '@fmgc/guidance/lnav/CommonGeometry';
@@ -171,9 +172,18 @@ export class Oanc<T extends number> extends DisplayComponent<OancProps<T>> {
     FSComponent.createRef<HTMLCanvasElement>(),
   ];
 
+  private lastLayerX?: number;
+  private lastLayerY?: number;
+  private lastLayerRotation?: number;
+  private lastLayerScale?: number;
+
   public labelContainerRef = FSComponent.createRef<HTMLDivElement>();
 
   public data: AmdbFeatureCollection | undefined;
+
+  private airportBounds?: BBox;
+  private lastLookupX?: number;
+  private lastLookupY?: number;
 
   private arpCoordinates = Subject.create<Coordinates | null>(null);
 
@@ -622,6 +632,8 @@ export class Oanc<T extends number> extends DisplayComponent<OancProps<T>> {
 
     this.arpCoordinates.set(null);
     this.data = undefined;
+    this.airportBounds = undefined;
+    this.lastLookupX = undefined;
     this.aircraftWithinAirport.set(false);
 
     this.btvUtils.transmitRwyAheadAdvisory(false, '', true);
@@ -733,11 +745,9 @@ export class Oanc<T extends number> extends DisplayComponent<OancProps<T>> {
     // Figure out the boundaries of the map data
     const dataBbox = bbox(airportMap);
 
-    if (!this.pposNotAvailable.get()) {
-      this.aircraftWithinAirport.set(booleanPointInPolygon(this.projectedPpos.get(), bboxPolygon(dataBbox)));
-    } else {
-      this.aircraftWithinAirport.set(false);
-    }
+    this.airportBounds = dataBbox;
+    this.lastLookupX = undefined;
+    this.aircraftWithinAirport.set(!this.pposNotAvailable.get() && this.isWithinAirportBounds());
 
     const width = (dataBbox[2] - dataBbox[0]) * 1;
     const height = (dataBbox[3] - dataBbox[1]) * 1;
@@ -753,6 +763,12 @@ export class Oanc<T extends number> extends DisplayComponent<OancProps<T>> {
     this.generateAllLabels(this.data);
 
     this.dataLoading = false;
+  }
+
+  private isWithinAirportBounds(): boolean {
+    const bounds = this.airportBounds;
+    const [x, y] = this.projectedPpos.get();
+    return !!bounds && x >= bounds[0] && y >= bounds[1] && x <= bounds[2] && y <= bounds[3];
   }
 
   private calculateCanvasCenterCoordinates() {
@@ -786,6 +802,7 @@ export class Oanc<T extends number> extends DisplayComponent<OancProps<T>> {
     element.classList.add('oanc-label');
     element.classList.add(`oanc-label-style-${label.style}`);
     element.textContent = label.text;
+    element.style.transform = 'translate(-50%, -50%)';
 
     if (label.style === LabelStyle.RunwayEnd) {
       element.addEventListener('click', () => {
@@ -1160,7 +1177,7 @@ export class Oanc<T extends number> extends DisplayComponent<OancProps<T>> {
 
     const arpCoordinates = this.arpCoordinates.get();
     if (!this.pposNotAvailable.get() && arpCoordinates) {
-      this.aircraftWithinAirport.set(booleanPointInPolygon(this.projectedPpos.get(), bboxPolygon(bbox(this.data))));
+      this.aircraftWithinAirport.set(this.isWithinAirportBounds());
 
       const distToArpt = this.arpCoordinates.get() ? distanceTo(this.ppos.get(), arpCoordinates) : 9999;
 
@@ -1189,13 +1206,15 @@ export class Oanc<T extends number> extends DisplayComponent<OancProps<T>> {
     }
 
     if (!this.pposNotAvailable.get() && arpCoordinates) {
-      const position = this.positionComputer.computePosition();
-
-      if (position) {
-        this.positionVisible.set(true);
-        this.positionString.set(position);
-      } else {
-        this.positionVisible.set(false);
+      const [x, y] = this.projectedPpos.get();
+      if (x !== this.lastLookupX || y !== this.lastLookupY) {
+        this.lastLookupX = x;
+        this.lastLookupY = y;
+        const position = this.positionComputer.computePosition();
+        this.positionVisible.set(!!position);
+        if (position) {
+          this.positionString.set(position);
+        }
       }
 
       this.btvUtils.updateRwyAheadAdvisory(
@@ -1205,6 +1224,7 @@ export class Oanc<T extends number> extends DisplayComponent<OancProps<T>> {
         this.layerFeatures[2],
       );
     } else {
+      this.lastLookupX = undefined;
       this.positionVisible.set(false);
     }
 
@@ -1256,7 +1276,11 @@ export class Oanc<T extends number> extends DisplayComponent<OancProps<T>> {
     // TODO figure out how to not need this
     offsetY *= -1;
 
-    const rotate = -mapCurrentHeading;
+    const layerX = MathUtils.round(-offsetX, 0.01);
+    const layerY = MathUtils.round(offsetY, 0.01);
+    const rotation = MathUtils.round(-mapCurrentHeading, 0.001);
+    const layerMoved = layerX !== this.lastLayerX || layerY !== this.lastLayerY || rotation !== this.lastLayerRotation;
+    const scale = this.getZoomLevelInverseScale();
 
     // Transform layers
     for (let i = 0; i < this.layerCanvasRefs.length; i++) {
@@ -1265,16 +1289,12 @@ export class Oanc<T extends number> extends DisplayComponent<OancProps<T>> {
       const canvas = this.layerCanvasRefs[i].instance;
       const canvasScaleContainer = this.layerCanvasScaleContainerRefs[i].instance;
 
-      const scale = this.getZoomLevelInverseScale();
-
-      const translateX = -((this.canvasWidth.get() * layerSpec.renderScale) / 2) + OANC_RENDER_WIDTH / 2;
-      const translateY = -((this.canvasHeight.get() * layerSpec.renderScale) / 2) + OANC_RENDER_HEIGHT / 2;
-
-      canvas.style.transform = `translate(${-offsetX}px, ${offsetY}px) scale(${1 / layerSpec.renderScale}) rotate(${rotate}deg)`;
-
-      canvasScaleContainer.style.left = `${translateX}px`;
-      canvasScaleContainer.style.top = `${translateY}px`;
-      canvasScaleContainer.style.transform = `scale(${scale})`;
+      if (layerMoved) {
+        canvas.style.transform = `translate(${layerX}px, ${layerY}px) scale(${1 / layerSpec.renderScale}) rotate(${rotation}deg)`;
+      }
+      if (scale !== this.lastLayerScale) {
+        canvasScaleContainer.style.transform = `scale(${scale})`;
+      }
 
       const context = canvas.getContext('2d');
       if (context) {
@@ -1286,6 +1306,11 @@ export class Oanc<T extends number> extends DisplayComponent<OancProps<T>> {
         context.scale(layerSpec.renderScale, layerSpec.renderScale);
       }
     }
+
+    this.lastLayerX = layerX;
+    this.lastLayerY = layerY;
+    this.lastLayerRotation = rotation;
+    this.lastLayerScale = scale;
 
     // Transform airplane
     this.aircraftX.set(384);
@@ -1669,7 +1694,19 @@ export class Oanc<T extends number> extends DisplayComponent<OancProps<T>> {
           >
             <div ref={this.panContainerRef[0]} style="position: absolute;">
               {this.layerCanvasScaleContainerRefs.map((ref, index) => (
-                <div ref={ref} style={`position: absolute; transition: transform ${ZOOM_TRANSITION_TIME_MS}ms linear;`}>
+                <div
+                  ref={ref}
+                  style={{
+                    position: 'absolute',
+                    transition: `transform ${ZOOM_TRANSITION_TIME_MS}ms linear`,
+                    left: this.canvasWidth.map(
+                      (width) => `${(OANC_RENDER_WIDTH - width * LAYER_SPECIFICATIONS[index].renderScale) / 2}px`,
+                    ),
+                    top: this.canvasHeight.map(
+                      (height) => `${(OANC_RENDER_HEIGHT - height * LAYER_SPECIFICATIONS[index].renderScale) / 2}px`,
+                    ),
+                  }}
+                >
                   <canvas
                     ref={this.layerCanvasRefs[index]}
                     width={this.canvasWidth.map((it) => it * LAYER_SPECIFICATIONS[index].renderScale)}
