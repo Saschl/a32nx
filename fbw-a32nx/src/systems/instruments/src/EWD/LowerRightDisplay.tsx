@@ -1,9 +1,17 @@
 // @ts-strict-ignore
-// Copyright (c) 2021-2023 FlyByWire Simulations
+// Copyright (c) 2021-2026 FlyByWire Simulations
 //
 // SPDX-License-Identifier: GPL-3.0
 
-import { ClockEvents, EventBus, DisplayComponent, FSComponent, Subject, VNode } from '@microsoft/msfs-sdk';
+import {
+  ClockEvents,
+  EventBus,
+  DisplayComponent,
+  FSComponent,
+  Subject,
+  Subscription,
+  VNode,
+} from '@microsoft/msfs-sdk';
 import { formatEwdMessages } from '@shared/EwdMessages';
 import { EwdSimvars } from './shared/EwdSimvarPublisher';
 import { FormattedFwcText } from '../MsfsAvionicsCommon/FormattedFwcText';
@@ -16,19 +24,11 @@ interface LowerRightDisplayProps {
   bus: EventBus;
 }
 export class LowerRightDisplay extends DisplayComponent<LowerRightDisplayProps> {
-  private line1: string = '';
+  private readonly lines: string[] = Array(7).fill('');
 
-  private line2: string = '';
+  private readonly subscriptions: Subscription[] = [];
 
-  private line3: string = '';
-
-  private line4: string = '';
-
-  private line5: string = '';
-
-  private line6: string = '';
-
-  private line7: string = '';
+  private dirty = true;
 
   private message = Subject.create('');
 
@@ -37,65 +37,34 @@ export class LowerRightDisplay extends DisplayComponent<LowerRightDisplayProps> 
 
     const sub = this.props.bus.getSubscriber<ClockEvents & EwdSimvars>();
 
-    sub
-      .on('ewdLowerRight1')
-      .whenChanged()
-      .handle((m) => {
-        this.line1 = padEWDCode(m);
-      });
+    for (const line of [1, 2, 3, 4, 5, 6, 7] as const) {
+      this.subscriptions.push(
+        sub
+          .on(`ewdLowerRight${line}`)
+          .whenChanged()
+          .handle((code) => {
+            this.lines[line - 1] = padEWDCode(code);
+            this.dirty = true;
+          }),
+      );
+    }
 
-    sub
-      .on('ewdLowerRight2')
-      .whenChanged()
-      .handle((m) => {
-        this.line2 = padEWDCode(m);
-      });
+    this.subscriptions.push(
+      sub
+        .on('realTime')
+        .atFrequency(2)
+        .handle(() => {
+          if (this.dirty) {
+            this.dirty = false;
+            this.message.set(formatEwdMessages(this.lines).join('\r'));
+          }
+        }),
+    );
+  }
 
-    sub
-      .on('ewdLowerRight3')
-      .whenChanged()
-      .handle((m) => {
-        this.line3 = padEWDCode(m);
-      });
-
-    sub
-      .on('ewdLowerRight4')
-      .whenChanged()
-      .handle((m) => {
-        this.line4 = padEWDCode(m);
-      });
-
-    sub
-      .on('ewdLowerRight5')
-      .whenChanged()
-      .handle((m) => {
-        this.line5 = padEWDCode(m);
-      });
-
-    sub
-      .on('ewdLowerRight6')
-      .whenChanged()
-      .handle((m) => {
-        this.line6 = padEWDCode(m);
-      });
-
-    sub
-      .on('ewdLowerRight7')
-      .whenChanged()
-      .handle((m) => {
-        this.line7 = padEWDCode(m);
-      });
-
-    sub
-      .on('realTime')
-      .atFrequency(2)
-      .handle((_t) => {
-        this.message.set(
-          formatEwdMessages([this.line1, this.line2, this.line3, this.line4, this.line5, this.line6, this.line7]).join(
-            '\r',
-          ),
-        );
-      });
+  public destroy(): void {
+    this.subscriptions.forEach((subscription) => subscription.destroy());
+    super.destroy();
   }
 
   render(): VNode {
